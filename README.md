@@ -2,7 +2,26 @@
 
 把一次 DSH 会话导出为**单个自包含 HTML 文件**，观感对齐 DSH 本身，支持按粒度选择内容。
 
-> 设计文档：[DESIGN.md](./DESIGN.md) ｜ 当前进度：**阶段一（M1–M6）+ 阶段二接线（M7–M11）已完成，待重启 GUI 验收**
+> **要发布这个插件？先读 [`HANDOFF.md`](./HANDOFF.md)** —— 它假定你没有任何历史上下文，
+> 覆盖发布路线、市场规则、迁移后要改的配置、以及已知缺口。
+>
+> 设计文档：[DESIGN.md](./DESIGN.md) ｜ 当前版本：**v0.1.0（阶段一 + 阶段二接线已完成）**
+
+## 安装
+
+从 GitHub Release 装（预构建产物，**无需构建、无需批准安装脚本**）：
+
+```bash
+dsh plugin --profile web add https://github.com/unknown3310v0/dsh-share-html/releases/download/v0.1.0/dsh-share-html-0.1.0.tgz
+```
+
+也可以直接从源码装：
+
+```bash
+dsh plugin --profile web add github:unknown3310v0/dsh-share-html
+```
+
+装完**重启 `dsh web`**，打开任意会话，header 右侧出现「分享」按钮即生效。
 
 ## 两条硬约束
 
@@ -30,7 +49,7 @@
 |---|---|---|
 | M7 Host 取事件 | [`src/host/session.ts`](./src/host/session.ts) | `ctx.sessionQuery.readSession(id)` → `project` → `exportSession` |
 | M8 契约 | [`src/host/contract.ts`](./src/host/contract.ts) | 手写严格校验：未知字段/越界/路径穿越一律拒；错误码可区分 |
-| M7/M8 接线 | [`lib/index.js`](./lib/index.js) | 在 `/api` 通道上 `connection.rpc.intercept` 认领 `share-html/` 前缀 |
+| M7/M8 接线 | [`lib/index.js`](./lib/index.js) | 优先用 `connection.fetch.register` 在 `/api/share-html/<method>` 注册 exact route；老 core 退回 `connection.rpc.intercept` 认领 `share-html/` 前缀 |
 | M9 入口 | [`lib/client.js`](./lib/client.js) | `conversation.session.header.actions` 插槽注册「分享」按钮 |
 | M10 弹窗 | [`lib/client.js`](./lib/client.js) | 档位 + 逐项开关 + iframe `srcdoc` 预览，选项变化 180ms 防抖重渲染 |
 | M11 下载 | [`lib/client.js`](./lib/client.js) | `Blob` + `<a download>`，文件名来自 Host，不经服务端 |
@@ -64,7 +83,7 @@
 ### 跑测试
 
 ```bash
-cd dsh-plugins/packages/share-html
+cd ~/projects/dsh-share-html
 node --test --experimental-strip-types "test/**/*.test.ts"
 ```
 

@@ -9,7 +9,7 @@
     "test": "node --test --experimental-strip-types \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "snapshot:tokens": "node scripts/snapshot-tokens.mjs",
-    "fixture": "node --experimental-strip-types scripts/build-fixture.ts",
+    "fixture": "node --experimental-strip-types scripts/replay.ts",
     "build": "node scripts/build.mjs",
     "prepublishOnly": "npm run build && npm test"
   },
@@ -43,13 +43,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/<your-org>/<your-repo>.git",
-    "directory": "dsh-plugins/packages/share-html"
+    "url": "git+https://github.com/unknown3310v0/dsh-share-html.git"
   },
   "bugs": {
-    "url": "https://github.com/<your-org>/<your-repo>/issues"
+    "url": "https://github.com/unknown3310v0/dsh-share-html/issues"
   },
-  "homepage": "https://github.com/<your-org>/<your-repo>/tree/main/dsh-plugins/packages/share-html#readme",
+  "homepage": "https://github.com/unknown3310v0/dsh-share-html#readme",
   "keywords": [
     "deepseek",
     "harness",
@@ -66,5 +65,8 @@
   "engines": {
     "node": ">=20"
   },
-  "peerDependencies": {}
+  "peerDependencies": {},
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  }
 }

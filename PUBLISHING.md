@@ -31,7 +31,7 @@
 用户一条命令装好，不用构建、不用批准安装脚本。
 
 ```bash
-cd dsh-plugins/packages/share-html
+cd ~/projects/dsh-share-html
 npm run build          # 生成 lib/kernel.js
 npm test               # 确认全绿
 npm publish            # 首次发布

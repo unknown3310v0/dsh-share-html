@@ -414,6 +414,6 @@ article.msg {
 ## 12. 命名
 
 - 包名：`dsh-share-html`
-- 位置：`dsh-plugins/packages/share-html/`
+- 位置：`~/projects/dsh-share-html/`（v1 开发期曾位于 `dsh-plugins/packages/share-html/`）
 - 插件 id：`dsh-share-html`
 - 文件名：`share-{标题slug}-{id8}-{yyyymmdd-HHmm}.html`
