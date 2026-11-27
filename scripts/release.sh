@@ -38,13 +38,28 @@ git fetch origin --tags --quiet
 test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" \
   || { echo "!! 本地 HEAD 与 origin/main 不一致，先 push"; exit 1; }
 
-if command -v gh >/dev/null 2>&1; then
+# gh 可能没进系统 PATH：优先用工作区里自带的 .tools/gh
+GH=""
+if [ -x "./.tools/gh" ]; then
+  GH="./.tools/gh"
+elif command -v gh >/dev/null 2>&1; then
+  GH="gh"
+fi
+
+if [ -n "$GH" ]; then
+  echo "==> 用 $GH"
+  if ! "$GH" auth status >/dev/null 2>&1; then
+    echo "!! gh 还没登录，先跑："
+    echo "     $GH auth login"
+    echo "   （选 GitHub.com → HTTPS → Login with a web browser）"
+    exit 1
+  fi
   echo "==> gh release create $TAG"
-  if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+  if "$GH" release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     echo "    release 已存在，改为上传/覆盖资产"
-    gh release upload "$TAG" "$TGZ" --repo "$REPO" --clobber
+    "$GH" release upload "$TAG" "$TGZ" --repo "$REPO" --clobber
   else
-    gh release create "$TAG" "$TGZ" \
+    "$GH" release create "$TAG" "$TGZ" \
       --repo "$REPO" \
       --title "v0.1.0" \
       --notes-file "$NOTES" \

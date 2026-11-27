@@ -12,3 +12,6 @@ node_modules/
 # 调试残留（发布产物只留 lib/kernel.js + lib/index.js + lib/client.js）
 *.bak
 *.bak-*
+
+# 本地工具（gh 等），不入库
+.tools/
