@@ -1,0 +1,5 @@
+# 插入 dsh-share-html 的 Host 行。
+# `name` 必须是裸包名：加载器据此解析包，浏览器半侧也靠它挂上。
+- insert:
+    - id: share-html
+      name: 'dsh-share-html'

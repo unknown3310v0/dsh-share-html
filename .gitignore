@@ -1,0 +1,12 @@
+# 构建/运行产物
+.out/
+.scratch/
+node_modules/
+
+# 编辑器与系统
+.DS_Store
+*.log
+
+# 调试残留（发布产物只留 lib/kernel.js + lib/index.js + lib/client.js）
+*.bak
+*.bak-*

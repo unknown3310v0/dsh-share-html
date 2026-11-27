@@ -1,0 +1,70 @@
+{
+  "name": "dsh-share-html",
+  "version": "0.1.0",
+  "description": "Export a DSH session as one self-contained, offline HTML file that looks like the original conversation: three detail presets, per-block switches, built-in redaction, zero scripts and zero external requests.",
+  "type": "module",
+  "main": "lib/index.js",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test --experimental-strip-types \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "snapshot:tokens": "node scripts/snapshot-tokens.mjs",
+    "fixture": "node --experimental-strip-types scripts/build-fixture.ts",
+    "build": "node scripts/build.mjs",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/kernel.js",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "locale/*.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    },
+    "engines": {
+      "dsh": ">=0.2.0 <0.3.0"
+    }
+  },
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/<your-org>/<your-repo>.git",
+    "directory": "dsh-plugins/packages/share-html"
+  },
+  "bugs": {
+    "url": "https://github.com/<your-org>/<your-repo>/issues"
+  },
+  "homepage": "https://github.com/<your-org>/<your-repo>/tree/main/dsh-plugins/packages/share-html#readme",
+  "keywords": [
+    "deepseek",
+    "harness",
+    "dsh",
+    "dsh-plugin",
+    "plugin",
+    "share",
+    "export",
+    "html",
+    "session",
+    "offline"
+  ],
+  "author": "",
+  "engines": {
+    "node": ">=20"
+  },
+  "peerDependencies": {}
+}

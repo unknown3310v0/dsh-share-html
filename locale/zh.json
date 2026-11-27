@@ -1,0 +1,33 @@
+{
+  "meta": {
+    "title": "导出会话为 HTML",
+    "description": "把会话导出成一个自包含的 HTML 文件，观感与原会话一致。"
+  },
+  "share": {
+    "button": "分享",
+    "title": "分享这次会话",
+    "preset": {
+      "label": "分享粒度",
+      "conversation": "对话",
+      "conversationHint": "只含提问与最终回复",
+      "process": "过程",
+      "processHint": "加上思考、工具调用与检索",
+      "full": "完整",
+      "fullHint": "加上工具结果全文、文件与模型信息"
+    },
+    "include": {
+      "reasoning": "思考过程",
+      "retrieval": "检索结果",
+      "toolCalls": "工具调用",
+      "toolResults": "工具结果",
+      "files": "附件",
+      "deepResearch": "深度研究",
+      "modelMeta": "模型与耗时"
+    },
+    "redact": "脱敏",
+    "redactOffConfirm": "关闭脱敏会把原始文本写进文件：API Key、邮箱、内网地址都不会被遮蔽。确定继续？",
+    "preview": "预览",
+    "download": "下载 .html",
+    "empty": "当前粒度下没有可导出的内容。"
+  }
+}

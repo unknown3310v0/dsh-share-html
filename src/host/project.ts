@@ -1,0 +1,388 @@
+/**
+ * M2 — 投影器：事件流 → SessionModel。
+ *
+ * 纯函数：不读文件、不碰时钟、不联网。同样的 events 永远得到同样的 model
+ * （`exportedAt` 由调用方传入，不在这里取 `Date.now()`）。
+ *
+ * 关键行为：
+ * - **硬约束在投影期就丢弃**（DESIGN 4.3）：system / developer 消息、
+ *   非 `source.kind === 'user'` 的用户角色上下文，一律不进模型。
+ *   丢弃计数写进 `dropped`，供 stats 与警告使用。
+ * - **轮次切分**：一条真实用户消息开启新一轮，后续 assistant 全部归属该轮
+ *   （DESIGN O4：沿用「user → 下一 user」）。
+ * - **工具结果配对**：`tool/result` 按 `toolCallId` 配回 `tool/call`，
+ *   配不上的孤立结果直接丢弃——孤立的工具结果没有上下文，读起来是噪音。
+ * - assistant 的 `tool-call` 部分不单独成块：真正的调用与结果在 `tool/call` /
+ *   `tool/result` 事件里，两边都记会出现重复卡片。
+ */
+
+import {
+  emptyDropped,
+  type Block,
+  type DroppedCounts,
+  type FileMeta,
+  type Message,
+  type RetrievalItem,
+  type Role,
+  type SessionModel,
+  type ToolCallBlock,
+  type ToolStatus,
+  type Turn,
+} from './model.ts'
+import { asNumber, asRecord, asString, type RawEvent, type RawMessage, type RawPart } from './events.ts'
+
+/** 投影选项。 */
+export interface ProjectOptions {
+  /** 会话 id；未给时从首个事件或空串兜底 */
+  sessionId?: string
+  /** 会话标题；未给时尝试从 `session/title` 事件取 */
+  title?: string
+  /** 导出时间，由调用方注入以保持纯函数 */
+  exportedAt?: number
+  /** 单条工具结果最多保留的字符数（超出截断并标 truncated）。缺省不限制 */
+  maxToolResultChars?: number
+}
+
+const DEFAULT_TITLE = 'Untitled session'
+
+/** user 消息里哪些 source.kind 算「真实用户输入」。其余一律视为注入上下文。 */
+const USER_SOURCE_KINDS = new Set(['user'])
+
+export function project(events: readonly RawEvent[], options: ProjectOptions = {}): SessionModel {
+  const dropped: DroppedCounts = emptyDropped()
+  const turns: Turn[] = []
+  let current: Turn | null = null
+  let sessionTitle: string | undefined
+  let sessionId = options.sessionId
+  let lastModel: string | undefined
+
+  /** 工具调用登记表：callId → 块引用，用于结果回填 */
+  const pendingCalls = new Map<string, ToolCallBlock>()
+  /** 块的归属消息：callId → assistant message，便于结果落到正确消息上 */
+  const callOwner = new Map<string, Message>()
+
+  const openTurn = (user: Message | null): Turn => {
+    const turn: Turn = { index: turns.length + 1, user, assistants: [] }
+    turns.push(turn)
+    current = turn
+    return turn
+  }
+
+  /** 当前轮；若还没有助手容器则补一个空的（理论上不会发生，防御用）。 */
+  const ensureTurn = (): Turn => current ?? openTurn(null)
+
+  /** 取/建一条属于当前轮的 assistant 消息，按 turn/step 归并。 */
+  const assistantSlot = new Map<string, Message>()
+  const clearStepSlots = () => assistantSlot.clear()
+
+  const getAssistant = (turnNo: number, stepNo: number, at?: number): Message => {
+    const key = `${turnNo}:${stepNo}`
+    const existing = assistantSlot.get(key)
+    if (existing) return existing
+    const turn = ensureTurn()
+    const msg: Message = { id: `a-${turnNo}-${stepNo}-${turn.assistants.length}`, role: 'assistant', blocks: [] }
+    if (at !== undefined) msg.at = at
+    turn.assistants.push(msg)
+    assistantSlot.set(key, msg)
+    return msg
+  }
+
+  for (const raw of events) {
+    const type = asString(raw.type) ?? ''
+    const data = asRecord(raw.data) ?? {}
+    const at = asNumber(raw.time)
+
+    switch (type) {
+      case 'session/title': {
+        const title = asString(data.title)
+        if (title && title.trim()) sessionTitle = title.trim()
+        break
+      }
+
+      case 'request/context': {
+        const model = asString(data.model)
+        if (model) lastModel = model
+        break
+      }
+
+      // ---- 硬约束：直接丢弃 ------------------------------------------------
+      case 'system/message':
+      case 'developer/message': {
+        dropped.systemMessages += 1
+        break
+      }
+
+      // ---- 用户消息 -------------------------------------------------------
+      case 'user/message': {
+        const msg = asRecord(data) as RawMessage | null
+        if (!msg) break
+        const kind = asString(asRecord(msg.source)?.kind)
+        // 只有 kind === 'user' 才是真人输入；其余（runtime-context / skill-catalog /
+        // liangshen-tool-catalog / agent-instructions …）都是注入的上下文。
+        if (!kind || !USER_SOURCE_KINDS.has(kind)) {
+          dropped.injectedUserContext += 1
+          break
+        }
+        const user = projectUserMessage(msg, at, dropped)
+        if (!user) break
+        openTurn(user)
+        clearStepSlots()
+        break
+      }
+
+      // ---- 助手消息 -------------------------------------------------------
+      case 'assistant/message': {
+        const msg = asRecord(data.message) as RawMessage | null
+        if (!msg) break
+        const turnNo = asNumber(data.turn) ?? ensureTurn().index
+        const stepNo = asNumber(data.step) ?? 1
+        const target = getAssistant(turnNo, stepNo, at)
+        if (lastModel && !target.model) target.model = lastModel
+        collectAssistantBlocks(msg, target, dropped)
+        break
+      }
+
+      // ---- 工具调用 -------------------------------------------------------
+      case 'tool/call': {
+        const callId = asString(data.callId)
+        const name = asString(data.name) ?? 'tool'
+        const rawArgs = data.arguments
+        const argsText = typeof rawArgs === 'string' ? rawArgs : rawArgs === undefined ? undefined : JSON.stringify(rawArgs)
+        const turnNo = asNumber(data.turn) ?? ensureTurn().index
+        const stepNo = asNumber(data.step) ?? 1
+        const owner = getAssistant(turnNo, stepNo, at)
+        // 工具调用是过程信息，作为独立块挂在它所属的那条 assistant 消息末尾。
+        const block: ToolCallBlock = { kind: 'tool', name, status: 'pending' }
+        if (callId) block.callId = callId
+        if (argsText !== undefined) block.args = argsText
+        const fields = argsToFields(rawArgs)
+        if (fields.length) block.argsFields = fields
+        owner.blocks.push(block)
+        if (callId) {
+          pendingCalls.set(callId, block)
+          callOwner.set(callId, owner)
+        }
+        break
+      }
+
+      // ---- 工具结果 -------------------------------------------------------
+      case 'tool/result': {
+        const msg = asRecord(data.message) as RawMessage | null
+        if (!msg) break
+        const callId = asString(msg.toolCallId) ?? asString(asRecord(msg.source)?.callId)
+        if (!callId) break
+        const block = pendingCalls.get(callId)
+        const owner = callOwner.get(callId)
+        if (!block || !owner) break // 孤立结果：没有对应调用，不渲染
+        const text = partsToText(msg.content)
+        const isError = msg.isError === true || asRecord(data)?.isError === true
+        applyResult(block, text, isError, options.maxToolResultChars)
+        break
+      }
+
+      // ---- 轮次与步骤边界（只影响归并） -----------------------------------
+      case 'turn/end': {
+        current = null
+        clearStepSlots()
+        break
+      }
+      case 'step/end':
+        break
+
+      default: {
+        // 不认识的类型不计入 dropped（它没被丢弃，只是不关心）。
+        break
+      }
+    }
+  }
+
+  const model: SessionModel = {
+    id: sessionId ?? '',
+    title: options.title?.trim() || sessionTitle || DEFAULT_TITLE,
+    turns: pruneEmptyTurns(turns),
+    dropped,
+  }
+  if (options.exportedAt !== undefined) model.exportedAt = options.exportedAt
+  return model
+}
+
+// ---------------------------------------------------------------------------
+// 局部工具函数
+// ---------------------------------------------------------------------------
+
+function projectUserMessage(msg: RawMessage, at: number | undefined, dropped: DroppedCounts): Message | null {
+  const blocks: Block[] = []
+  const files: FileMeta[] = []
+
+  if (typeof msg.content === 'string') {
+    if (msg.content.trim()) blocks.push({ kind: 'text', md: msg.content })
+  } else if (Array.isArray(msg.content)) {
+    for (const part of msg.content) {
+      const p = asRecord(part) as RawPart | null
+      if (!p) continue
+      switch (p.type) {
+        case 'text': {
+          const text = asString(p.text)
+          if (text && text.trim()) blocks.push({ kind: 'text', md: text })
+          break
+        }
+        case 'image': {
+          // 硬约束：附件字节不外带。图片在 v1 里只留一条元信息占位。
+          dropped.attachmentBytes += 1
+          files.push({ name: asString(p.name) ?? 'image', type: 'IMG' })
+          break
+        }
+        case 'file':
+        case 'attachment': {
+          const name = asString(p.name) ?? asString(p.filename)
+          if (!name) {
+            dropped.attachmentBytes += 1
+            break
+          }
+          const meta: FileMeta = { name, type: fileType(name) }
+          const bytes = asNumber(p.bytes) ?? asNumber(p.size)
+          if (bytes !== undefined) meta.bytes = bytes
+          files.push(meta)
+          break
+        }
+        default:
+          // 用户消息里的 tool-call / reasoning 等不该出现，忽略即可
+          break
+      }
+    }
+  }
+
+  if (files.length) blocks.push({ kind: 'files', files })
+
+  if (!blocks.length) return null
+
+  const id = asString(msg.id) ?? `u-${at ?? 0}`
+  const message: Message = { id, role: 'user' as Role, blocks }
+  if (at !== undefined) message.at = at
+  return message
+}
+
+function collectAssistantBlocks(msg: RawMessage, target: Message, dropped: DroppedCounts): void {
+  if (typeof msg.content === 'string') {
+    if (msg.content.trim()) target.blocks.push({ kind: 'text', md: msg.content })
+    return
+  }
+  if (!Array.isArray(msg.content)) return
+
+  for (const part of msg.content) {
+    const p = asRecord(part) as RawPart | null
+    if (!p) continue
+    switch (p.type) {
+      case 'text': {
+        const text = asString(p.text)
+        if (text && text.trim()) target.blocks.push({ kind: 'text', md: text })
+        break
+      }
+      case 'reasoning':
+      case 'thinking': {
+        const text = asString(p.text) ?? asString(p.thinking)
+        if (text && text.trim()) target.blocks.push({ kind: 'reasoning', text })
+        break
+      }
+      case 'image': {
+        dropped.attachmentBytes += 1
+        break
+      }
+      case 'tool-call':
+      case 'tool-call-delta':
+        // 真正的调用记录在 `tool/call` 事件里，这里跳过避免重复
+        break
+      default:
+        break
+    }
+  }
+}
+
+function applyResult(block: ToolCallBlock, text: string, isError: boolean, maxChars: number | undefined): void {
+  block.status = isError ? 'error' : 'ok'
+  let value = text
+  if (maxChars !== undefined && maxChars >= 0 && value.length > maxChars) {
+    value = value.slice(0, maxChars)
+    block.truncated = true
+  }
+  block.result = value
+}
+
+/** 消息 content 数组 → 纯文本（工具结果可能是多段）。 */
+export function partsToText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  const out: string[] = []
+  for (const part of content) {
+    const p = asRecord(part)
+    if (!p) continue
+    const text = asString(p.text)
+    if (text !== undefined) out.push(text)
+    else if (p.type === 'image') out.push('[image]')
+  }
+  return out.join('\n')
+}
+
+/** 工具参数 → 结构化字段列表。JSON 对象才拆；否则原样一行。 */
+export function argsToFields(rawArgs: unknown): Array<{ key: string; value: string }> {
+  let parsed: unknown = rawArgs
+  if (typeof rawArgs === 'string') {
+    try {
+      parsed = JSON.parse(rawArgs)
+    } catch {
+      return rawArgs.trim() ? [{ key: '', value: rawArgs }] : []
+    }
+  }
+  const rec = asRecord(parsed)
+  if (!rec) return []
+  const fields: Array<{ key: string; value: string }> = []
+  for (const [key, value] of Object.entries(rec)) {
+    fields.push({ key, value: stringifyArg(value) })
+  }
+  return fields
+}
+
+function stringifyArg(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (value === null || value === undefined) return String(value)
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+const EXT_TYPE: Record<string, string> = {
+  png: 'PNG', jpg: 'JPG', jpeg: 'JPG', gif: 'GIF', webp: 'WEBP', svg: 'SVG', bmp: 'BMP', ico: 'ICO',
+  pdf: 'PDF', doc: 'DOC', docx: 'DOCX', xls: 'XLS', xlsx: 'XLSX', ppt: 'PPT', pptx: 'PPTX',
+  csv: 'CSV', tsv: 'TSV', json: 'JSON', jsonl: 'JSONL', xml: 'XML', yaml: 'YAML', yml: 'YAML',
+  txt: 'TXT', md: 'MD', html: 'HTML', htm: 'HTML', css: 'CSS', scss: 'SCSS', less: 'LESS',
+  js: 'JS', mjs: 'MJS', cjs: 'CJS', ts: 'TS', tsx: 'TSX', jsx: 'JSX', vue: 'VUE',
+  py: 'PY', go: 'GO', rs: 'RS', java: 'JAVA', kt: 'KT', c: 'C', h: 'H', cpp: 'CPP', hpp: 'HPP',
+  cs: 'CS', rb: 'RB', php: 'PHP', sh: 'SH', bash: 'SH', zsh: 'SH', ps1: 'PS1',
+  sql: 'SQL', sqlite: 'SQLITE', db: 'DB', zip: 'ZIP', gz: 'GZ', tar: 'TAR', rar: 'RAR', '7z': '7Z',
+  ipynb: 'IPYNB', toml: 'TOML', ini: 'INI', log: 'LOG', env: 'ENV',
+}
+
+/** 由文件名推导类型标签（大写扩展名，兜底 `FILE`）。 */
+export function fileType(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? name
+  const dot = base.lastIndexOf('.')
+  if (dot <= 0 || dot === base.length - 1) return 'FILE'
+  const ext = base.slice(dot + 1).toLowerCase()
+  return EXT_TYPE[ext] ?? ext.toUpperCase().slice(0, 8)
+}
+
+/** 去掉首尾空轮（只有空 assistant、无 user 也无内容），并重排 index。 */
+function pruneEmptyTurns(turns: Turn[]): Turn[] {
+  const kept = turns.filter((t) => t.user !== null || t.assistants.some((m) => m.blocks.length > 0))
+  return kept.map((t, i) => ({ ...t, index: i + 1 }))
+}
+
+/** 工具块里尚未配到结果的，统一标 pending（会话被截断时会出现）。 */
+export function finalizeStatuses(model: SessionModel): SessionModel {
+  // 目前 project 已在构造时置 pending，此函数保留给「结果事件缺失」的显式收尾，
+  // 让调用方（Host 半）有统一的钩子。纯函数，可安全重复调用。
+  return model
+}

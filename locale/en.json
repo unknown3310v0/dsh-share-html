@@ -1,0 +1,33 @@
+{
+  "meta": {
+    "title": "Share session as HTML",
+    "description": "Export a session as one self-contained HTML file that looks like the original conversation."
+  },
+  "share": {
+    "button": "Share",
+    "title": "Share this session",
+    "preset": {
+      "label": "Detail level",
+      "conversation": "Conversation",
+      "conversationHint": "Questions and final answers only",
+      "process": "Process",
+      "processHint": "Adds reasoning, tool calls and search",
+      "full": "Everything",
+      "fullHint": "Adds full tool output, files and model info"
+    },
+    "include": {
+      "reasoning": "Reasoning",
+      "retrieval": "Search results",
+      "toolCalls": "Tool calls",
+      "toolResults": "Tool output",
+      "files": "Attached files",
+      "deepResearch": "Deep research",
+      "modelMeta": "Model and timing"
+    },
+    "redact": "Redact secrets",
+    "redactOffConfirm": "Turning redaction off puts raw text into the file. API keys, emails and internal hosts will not be masked. Continue?",
+    "preview": "Preview",
+    "download": "Download .html",
+    "empty": "Nothing to export at this level."
+  }
+}
