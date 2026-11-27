@@ -103,10 +103,25 @@ else
 fi
 
 echo
-echo "==> 校验（必须 200 且大小一致）"
+echo "==> 校验（必须 200 且字节与本地一致）"
+# 发布瞬间 CDN 还没传播完，网页下载地址会返回 404 而 API 里资产已是 uploaded。
+# 实测约 1 分钟后转 200，所以这里重试，不要一看到 404 就判失败。
 URL="https://github.com/$REPO/releases/download/$TAG/$TGZ"
-CODE=$(curl -sL -o /dev/null -w "%{http_code}" "$URL")
-SIZE=$(curl -sL "$URL" | wc -c)
-echo "    HTTP $CODE   下载大小 $SIZE 字节"
-test "$CODE" = "200" || { echo "!! 资产下载不到，别当发布成功"; exit 1; }
+EXPECT_SIZE=$(wc -c < "$TGZ" | tr -d ' ')
+CODE=000
+for i in $(seq 1 12); do
+  CODE=$(curl -sL -o /dev/null -w "%{http_code}" "$URL")
+  if [ "$CODE" = "200" ]; then break; fi
+  echo "    HTTP $CODE —— CDN 还没传播完，10 秒后重试（$i/12）"
+  sleep 10
+done
+curl -sL -o "$TGZ.download" "$URL"
+DL_SHA=$(sha256sum "$TGZ.download" | cut -d' ' -f1)
+DL_SIZE=$(wc -c < "$TGZ.download" | tr -d ' ')
+echo "    HTTP $CODE   下载大小 $DL_SIZE 字节"
+rm -f "$TGZ.download"
+test "$CODE" = "200" || { echo "!! 资产下载不到（已重试 12 次），别当发布成功"; exit 1; }
+test "$DL_SIZE" = "$EXPECT_SIZE" || { echo "!! 大小不一致：期望 $EXPECT_SIZE，实际 $DL_SIZE"; exit 1; }
+test "$DL_SHA" = "$EXPECT"      || { echo "!! 内容 sha256 不一致，下载到的不是我们测过的包"; exit 1; }
+echo "    内容校验 OK（与本地逐字节一致）"
 echo "    $URL"
