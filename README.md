@@ -1,139 +1,131 @@
 # dsh-share-html
 
-把一次 DSH 会话导出为**单个自包含 HTML 文件**，观感对齐 DSH 本身，支持按粒度选择内容。
+**[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 会话导出插件** —— 把一次对话导出成**单个自包含 HTML 文件**，观感与原会话一致，双击即可离线打开。
 
-> **要发布这个插件？先读 [`HANDOFF.md`](./HANDOFF.md)** —— 它假定你没有任何历史上下文，
-> 覆盖发布路线、市场规则、迁移后要改的配置、以及已知缺口。
->
-> 设计文档：[DESIGN.md](./DESIGN.md) ｜ 当前版本：**v0.1.0（阶段一 + 阶段二接线已完成）**
+分享给别人、存档复盘、贴进 wiki，都不用再截图拼接。
+
+![导出的 HTML 效果](assets/screenshot-export.png)
+
+## 为什么用它
+
+- **单文件、真离线** —— 产物里零 `<script>`、零外链、零网络请求。发邮件、传网盘、放进任何地方都能打开。
+- **观感对齐 DSH** —— 不是自己画一套样式，而是把 DSH 主题包的设计令牌抽成字面值内联进去，浅色/深色跟随系统。
+- **按需裁剪** —— 三档粒度：只要问答、带上思考与工具调用、或连工具结果全文一起导出。
+- **默认脱敏** —— API Key、令牌、私钥、邮箱、内网 IP 自动打码，支持不可逆哈希。
+- **零依赖安装** —— 发布物是预构建 JS，装的时候不需要构建，也不需要批准安装脚本。
 
 ## 安装
-
-从 npm 装（最短）：
 
 ```bash
 dsh plugin --profile web add dsh-share-html
 ```
 
-从 GitHub Release 装（预构建产物，**无需构建、无需批准安装脚本**）：
+装完**重启 `dsh web`**，打开任意会话，header 上会出现「分享」按钮。
+
+<details>
+<summary>其他安装方式</summary>
+
+从 GitHub Release（预构建 tarball）：
 
 ```bash
 dsh plugin --profile web add https://github.com/unknown3310v0/dsh-share-html/releases/download/v0.1.0/dsh-share-html-0.1.0.tgz
 ```
 
-也可以直接从源码装：
+直接从源码：
 
 ```bash
 dsh plugin --profile web add github:unknown3310v0/dsh-share-html
 ```
 
-装完**重启 `dsh web`**，打开任意会话，header 出现「分享」按钮即生效。
+</details>
 
-## 两条硬约束
+## 使用
 
-1. **只出 HTML**：任何代码路径都不生成 `.md` / `.json`。
-2. **视觉对齐 DSH，且是显式内联字面值**：产物里不出现 `var(--dsw-*)`（那些变量只在宿主 DOM 内有效）；令牌由脚本从 `@deepseek-ai/dsh-client-ui-theme` 抽取成字面值快照。
+点会话 header 的「分享」按钮，弹窗里选粒度、勾选要包含的内容，右侧实时预览，确认后下载。
 
-## 阶段一做了什么
+### 三档粒度
 
-| 任务 | 文件 | 说明 |
+| 档位 | 包含内容 | 典型用途 |
 |---|---|---|
-| M1 会话模型 | [`src/host/model.ts`](./src/host/model.ts) | 可辨识联合的块类型；硬约束在类型上没有入口 |
-| M2 投影器 | [`src/host/project.ts`](./src/host/project.ts) | 事件 → 模型；system/注入上下文在这里就被丢弃 |
-| M3 策略裁剪 | [`src/host/policy.ts`](./src/host/policy.ts) | 三档预设 + 逐项开关，保证严格递减 |
-| M4 脱敏 | [`src/host/redact.ts`](./src/host/redact.ts) | mask / mask-hash 两档，纯 JS 哈希 |
-| M5 Markdown | [`src/host/md.ts`](./src/host/md.ts) | 先转义再生产标签，不识别 raw HTML |
-| 高亮 | [`src/host/highlight.ts`](./src/host/highlight.ts) | 极简 tokenizer，未知语言不猜 |
-| M6 装配 | [`src/host/html.ts`](./src/host/html.ts) | 零 `<script>`、零外链、深浅主题跟随系统 |
-| 令牌快照 | [`src/host/tokens.generated.ts`](./src/host/tokens.generated.ts) | 由脚本生成，带主题包版本号 |
+| **对话** | 提问 + 最终回复 | 分享结论 |
+| **过程** | 再加思考、工具调用、检索结果 | 展示推理过程 |
+| **完整** | 再加工具结果全文、附件、模型信息 | 完整存档、复盘 |
 
-一条链跑通：`project → applySharePolicy → redact → renderHtml`，入口见 [`src/host/index.ts`](./src/host/index.ts) 的 `exportSession()`。
+三档严格递增，另有逐项开关可以单独控制每一项。
 
-## 阶段二做了什么（接入 DSH）
+### 脱敏
 
-| 任务 | 落地 | 说明 |
-|---|---|---|
-| M7 Host 取事件 | [`src/host/session.ts`](./src/host/session.ts) | `ctx.sessionQuery.readSession(id)` → `project` → `exportSession` |
-| M8 契约 | [`src/host/contract.ts`](./src/host/contract.ts) | 手写严格校验：未知字段/越界/路径穿越一律拒；错误码可区分 |
-| M7/M8 接线 | [`lib/index.js`](./lib/index.js) | 优先用 `connection.fetch.register` 在 `/api/share-html/<method>` 注册 exact route；老 core 退回 `connection.rpc.intercept` 认领 `share-html/` 前缀 |
-| M9 入口 | [`lib/client.js`](./lib/client.js) | `conversation.session.header.actions` 插槽注册「分享」按钮 |
-| M10 弹窗 | [`lib/client.js`](./lib/client.js) | 档位 + 逐项开关 + iframe `srcdoc` 预览，选项变化 180ms 防抖重渲染 |
-| M11 下载 | [`lib/client.js`](./lib/client.js) | `Blob` + `<a download>`，文件名来自 Host，不经服务端 |
+默认开启。内置 14 类模式，命中后替换为 `[REDACTED]`：
 
-### 传输层为什么是 `connection.rpc.intercept`
-
-这几条是**逐条实测**得出的，不是照文档猜的：
-
-| 尝试 | 结果 |
+| 类别 | 覆盖 |
 |---|---|
-| `ctx.provide('shareHtml', …)` | Host 进程内作用域，浏览器半 `ctx.get` 取不到 |
-| `harness.handle` / `host.call` | 只属于运行时动态插件（cordis runner），包形式没有这个 seat |
-| `connection.rpc.handle(channel, fn)` | 内部往 `webServer` 注册独立路由，而 `webServer` 是**调用方 fiber** 的依赖，插件在 `inject` 里声明也不够 |
-| **`connection.rpc.intercept('/api', matches, fn)`** | ✅ 只挂内存拦截器，不碰 webServer —— 包形式插件可用的那条路 |
+| 模型密钥 | OpenAI / Anthropic / Google / AWS / Slack 令牌 |
+| 通用密钥 | 私钥块、Authorization 头、Bearer 令牌、JWT、数据库连接串中的凭据 |
+| 高熵串 | 长十六进制串 |
+| 个人信息 | 邮箱地址、内网 IP |
+| 代码托管 | GitHub PAT |
 
-因此：Host 拦截 `share-html/` 前缀，Client 调
-`ctx.connection.rpc.call('/api', 'share-html/<method>', payload)`。
-两端各有一个真机回归测试（`test/host-entry.test.ts`）锁住这条契约。
+两种模式：`mask`（替换成 `[REDACTED]`，默认）和 `mask-hash`（不可逆哈希，同一值结果一致，便于对照）。
 
-### 实测结果（测试 profile，端口 3099）
+关闭脱敏时，产物 meta 与页脚都会标记 `unredacted`，并且在弹窗里需要二次确认。
 
-- Host 半激活：`[dsh-share-html] host half ready on /api share-html/`
-- 浏览器半激活：`registered share button on conversation.session.header.actions`
-- 真实会话经 RPC 渲染：17 轮 / 285 条消息 / 252 次工具调用 / 272 KB / 零 `<script>`
-- 非法入参：`{ sessionId: "../../../etc" }` → `bad-session`（在读取会话**之前**被拒）
+## 产物长什么样
 
-**仍未做**：阶段三（体积优化、locale 接线、长会话回归）。
+- 单个 `.html` 文件，文件名 `share-{标题slug}-{id8}-{yyyymmdd-HHmm}.html`
+- 无 `<script>`、无 `<link>`、无 `<img>` 外链
+- 深浅主题跟随系统偏好
+- 文件附件只显示名称/类型/大小，不含字节内容
 
-## 用法
+## 已知限制
 
-### 跑测试
+- **仅 Web**：`dsh.client.platform` 为 `web`，暂不支持其他端。
+- **locale 未接线**：`locale/*.json` 已备好，但界面文案目前是中文硬编码，非中文用户看到的是中文。
+- **体积**：「完整」档产物中约 90% 是工具结果原文（这本就是该档的定义）。几十轮带大量工具调用的会话可到数百 KB；只要结论请选「对话」档。
 
-```bash
-cd ~/projects/dsh-share-html
-node --test --experimental-strip-types "test/**/*.test.ts"
-```
-
-不需要 `npm install`：Node 24 直接剥离类型，测试只依赖内置 `node:test`。
-
-### 拿真实会话回放
+## 开发
 
 ```bash
-node --experimental-strip-types scripts/replay.ts \
-  ~/.dsh/sessions/<workspace>/<session>/session.v4.jsonl.zstd
+npm install          # 只有一个 devDependency：esbuild
+npm run build        # 把 src/host 打包成 lib/kernel.js
+npm test             # 197 条测试
 ```
 
-产物落在 `.out/`，三档各一份 `.html`，可直接双击离线打开。
+测试只需 Node 内置 `node:test`，但 `build` 需要 esbuild。
 
-### 刷新令牌快照
+<details>
+<summary>项目结构</summary>
 
-```bash
-node scripts/snapshot-tokens.mjs
+```
+src/host/          纯函数内核（唯一真源）
+  model.ts         会话模型：可辨识联合的块类型
+  project.ts       事件 → 模型
+  policy.ts        三档预设 + 逐项开关
+  redact.ts        脱敏（mask / mask-hash）
+  md.ts            Markdown → HTML，先转义再生产标签
+  highlight.ts     极简代码高亮
+  html.ts          HTML 装配：零 script、零外链
+  session.ts       接入 ctx.sessionQuery
+  contract.ts      手写严格校验
+lib/
+  index.js         Host 半：注册 /api/share-html/* 路由
+  kernel.js        构建产物（勿手改）
+  client.js        浏览器半：header 按钮 + 弹窗 + 下载
+test/              197 条测试
+scripts/
+  build.mjs        内核打包
+  snapshot-tokens.mjs  从 DSH 主题包抽取设计令牌
+  replay.ts        拿真实会话日志回放
 ```
 
-读不到主题包时**不会**覆盖现有快照。DSH 换肤后重跑即可，不手抄。
+⚠️ `lib/kernel.js` 是构建产物，改逻辑要改 `src/host/` 再重新 build。
 
-## 验收状态（对应 DESIGN 第 9 节）
+</details>
 
-| 标准 | 状态 | 证据 |
-|---|---|---|
-| 0. 只产出 `.html` | ✅ | `html.test.ts`「只产出 .html」 |
-| 1. 双击可离线打开、无报错 | ✅ | 无头 Chromium 实测：零 console 报错、零外部请求 |
-| 2. `grep -c '<script'` 为 0、无外链 | ✅ | 真实会话产物 0 处 script、0 个 `<link>/<img>`，http 仅出现在正文文本 |
-| 3. 三档严格递增 | ✅ | `policy.test.ts` + `html.test.ts` 双重锁定 |
-| 4. 关闭脱敏标记 `unredacted` | ✅ | meta + 页脚双重告警 |
-| 5. 长会话 < 2MB | ✅ | 120 轮模拟与真实 16 轮会话均在目标内 |
-| 6. 恶意 Markdown 转义 | ✅ | `md.test.ts` 10 组 XSS 载荷 + 最终产物校验 |
-| 7. 文件只显示元信息 | ✅ | 只渲染名/类型/大小，无字节无链接 |
-| 8. 深浅主题随系统 | ✅ | 主题测试 + 无头浏览器 `colorScheme` 实测 |
+## 相关文档
 
-## 与 DESIGN 的差异（实现期决策）
+- [DESIGN.md](./DESIGN.md) —— 设计文档：需求、数据模型、阶段划分
+- [HANDOFF.md](./HANDOFF.md) —— 发布交接：路线、市场规则、已知缺口
 
-- **`fileBytes` 恒为 false**：类型上就是 `false`，`shareOptions()` 会强制纠正外部传入的 `true`。
-- **工具结果不重复渲染**：assistant 的 `tool-call` 部分跳过，调用统一来自 `tool/call` 事件，避免双卡片。
-- **高亮色不复用 `state-*`**：DSH 的 `state-success-primary` 在浅色下对比度仅 2.18:1，做代码着色读不清；改用同族色阶里小字达标的值（≥ 4.5:1），并有测试兜底。
-- **用户消息按纯文本渲染**：与 DSH 一致，用户输入的 `<` 不该被当成排版意图。
+## 许可
 
-## 待确认（阶段二）
-
-- O2 深研事件形态：`ResearchBlock` 已就位，但目前没有事件会投影出它。
-- O3 附件名/类型：模型能带，取决于 DSH 事件里是否提供。
+[MIT](./LICENSE)
