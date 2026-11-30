@@ -15,3 +15,6 @@ node_modules/
 
 # 本地工具（gh 等），不入库
 .tools/
+
+# 含发布密钥的本地 npm 配置，绝不入库
+.npmrc
