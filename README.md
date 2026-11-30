@@ -25,13 +25,14 @@ dsh plugin --profile web add dsh-share-html
 <details>
 <summary>其他安装方式</summary>
 
-从 GitHub Release（预构建 tarball）：
+从 GitHub Release（预构建 tarball，不依赖 npm）：
 
 ```bash
-dsh plugin --profile web add https://github.com/unknown3310v0/dsh-share-html/releases/download/v0.1.0/dsh-share-html-0.1.0.tgz
+# 把 <版本> 换成 releases 页上的最新 tag，例如 v0.1.1
+dsh plugin --profile web add https://github.com/unknown3310v0/dsh-share-html/releases/download/<版本>/dsh-share-html-<版本去掉v>.tgz
 ```
 
-直接从源码：
+可以直接从源码：
 
 ```bash
 dsh plugin --profile web add github:unknown3310v0/dsh-share-html

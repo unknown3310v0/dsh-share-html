@@ -12,7 +12,6 @@ set -euo pipefail
 
 REGISTRY="https://registry.npmjs.org"
 REPO="unknown3310v0/dsh-share-html"
-TGZ="dsh-share-html-0.1.0.tgz"
 
 # 这台机器的 ~/.npmrc 指向公司内网 registry，且 npm 缓存目录在沙箱外只读，
 # 所以显式指定 registry，并把 cache 落到工作区里。
@@ -27,6 +26,8 @@ cd "$(dirname "$0")/.."
 
 VERSION=$(node -p "require('./package.json').version")
 NAME=$(node -p "require('./package.json').name")
+# tarball 名从 package.json 推导，别在这里再存一份版本号（升版本时一定会忘）。
+TGZ="$NAME-$VERSION.tgz"
 echo "==> $NAME@$VERSION -> $REGISTRY"
 
 if [ "$DRY" -eq 0 ]; then
