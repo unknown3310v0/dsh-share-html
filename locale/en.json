@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Share session as HTML",
+    "title": "dsh-share-html",
     "description": "Export a session as one self-contained HTML file that looks like the original conversation."
   },
   "share": {

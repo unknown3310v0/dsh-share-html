@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "导出会话为 HTML",
+    "title": "dsh-share-html",
     "description": "把会话导出成一个自包含的 HTML 文件，观感与原会话一致。"
   },
   "share": {
