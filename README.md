@@ -9,6 +9,12 @@
 
 ## 安装
 
+从 npm 装（最短）：
+
+```bash
+dsh plugin --profile web add dsh-share-html
+```
+
 从 GitHub Release 装（预构建产物，**无需构建、无需批准安装脚本**）：
 
 ```bash
@@ -21,7 +27,7 @@ dsh plugin --profile web add https://github.com/unknown3310v0/dsh-share-html/rel
 dsh plugin --profile web add github:unknown3310v0/dsh-share-html
 ```
 
-装完**重启 `dsh web`**，打开任意会话，header 右侧出现「分享」按钮即生效。
+装完**重启 `dsh web`**，打开任意会话，header 出现「分享」按钮即生效。
 
 ## 两条硬约束
 
