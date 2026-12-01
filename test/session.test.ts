@@ -173,9 +173,12 @@ test('M7 capabilities 带参数被拒', () => {
   assert.ok('__error' in caps)
 })
 
-test('M7 处理器表覆盖三个方法', () => {
+test('M7 处理器表覆盖全部方法', () => {
   const handlers = createHandlers(fakeCtx(sampleEvents()), opts)
-  assert.deepEqual(Object.keys(handlers).sort(), ['share-html/capabilities', 'share-html/inspect', 'share-html/render'])
+  assert.deepEqual(
+    Object.keys(handlers).sort(),
+    ['share-html/capabilities', 'share-html/inspect', 'share-html/render', 'share-html/turns'],
+  )
 })
 
 test('M7 inspect 不返回 HTML，只给规模', async () => {
@@ -189,4 +192,60 @@ test('M7 inspect 不返回 HTML，只给规模', async () => {
 
 test('M7 产物上限是常量且明确', () => {
   assert.equal(MAX_HTML_BYTES, 8 * 1024 * 1024)
+})
+
+// ---- 轮次清单（多轮选择） ----------------------------------------------------
+
+test('轮次清单：逐轮给出序号与用户提问摘要', async () => {
+  const handlers = createHandlers(fakeCtx(twoTurnEvents()), opts)
+  const result = (await handlers['share-html/turns']({ sessionId: SESSION_ID })) as {
+    turns: Array<{ index: number; summary: string; assistants: number }>
+    total: number
+  }
+  assert.equal(result.total, 2)
+  assert.deepEqual(result.turns.map((t) => t.index), [1, 2])
+  assert.match(result.turns[0]!.summary, /第一轮问题/)
+  assert.match(result.turns[1]!.summary, /第二轮问题/)
+  assert.equal(result.turns[0]!.assistants, 1)
+})
+
+test('轮次清单不返回正文，只给摘要', async () => {
+  const long = '很长的提问'.repeat(60)
+  const events = [
+    { type: 'user/message', seq: 1, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: long }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 2, time: T0 + 10, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '答' }] } } },
+  ]
+  const handlers = createHandlers(fakeCtx(events), opts)
+  const result = (await handlers['share-html/turns']({ sessionId: SESSION_ID })) as {
+    turns: Array<{ summary: string }>
+  }
+  assert.ok(result.turns[0]!.summary.length <= 80, '摘要必须截断')
+  assert.ok(result.turns[0]!.summary.endsWith('…'))
+})
+
+test('轮次清单：不指定 turns 时列出全部轮次（目录不等于产物）', async () => {
+  const handlers = createHandlers(fakeCtx(twoTurnEvents()), opts)
+  const all = (await handlers['share-html/turns']({ sessionId: SESSION_ID, preset: 'conversation' })) as {
+    turns: Array<{ index: number }>
+    total: number
+  }
+  // 即使传了别的粒度，目录仍应列出两轮
+  assert.equal(all.total, 2)
+})
+
+test('轮次清单：坏的 sessionId 被拒', async () => {
+  const handlers = createHandlers(fakeCtx(twoTurnEvents()), opts)
+  const result = (await handlers['share-html/turns']({ sessionId: '../../etc' })) as { __error?: boolean }
+  assert.ok(result.__error)
+})
+
+test('多轮选择：只导出指定轮次，序号重新编号', async () => {
+  const handlers = createHandlers(fakeCtx(twoTurnEvents()), opts)
+  const single = (await handlers['share-html/render']({ sessionId: SESSION_ID, preset: 'conversation', turns: [2] })) as {
+    html: string
+    stats: { turns: number }
+  }
+  assert.equal(single.stats.turns, 1, '只选第 2 轮时应只有 1 轮')
+  assert.match(single.html, /第二轮问题/)
+  assert.doesNotMatch(single.html, /第一轮问题/, '未选中的轮次不应出现')
 })

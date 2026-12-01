@@ -11,6 +11,8 @@
 
 import type { RawEvent } from './events.ts'
 import { exportSession } from './index.ts'
+import { project } from './project.ts'
+import type { Turn } from './model.ts'
 import {
   MAX_ARG_CHARS,
   errorResponse,
@@ -19,6 +21,8 @@ import {
   type CapabilitiesResponse,
   type RenderRequest,
   type RenderResponse,
+  type TurnSummary,
+  type TurnsResponse,
 } from './contract.ts'
 import { presetInclude, type Preset, type ShareOptions } from './policy.ts'
 import { VERSION } from './index.ts'
@@ -151,6 +155,72 @@ export function capabilitiesForRequest(rawRequest: unknown): CapabilitiesRespons
   }
 }
 
+/** 摘要里用户提问保留的最大字符数；多出来的截断，别把正文搬过 RPC。 */
+const SUMMARY_MAX = 80
+
+/** 把一段可能带换行/空白的文本压成单行摘要。 */
+function oneLine(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length > max ? flat.slice(0, max - 1) + '…' : flat
+}
+
+/** 从一条 user 消息里抽首段文本作为摘要；没有文本块时给空串。 */
+function userSummary(turn: Turn): string {
+  const blocks = turn.user?.blocks ?? []
+  for (const block of blocks) {
+    if (block.kind === 'text' && block.md.trim()) {
+      return oneLine(block.md, SUMMARY_MAX)
+    }
+  }
+  return ''
+}
+
+/** 统计一轮里的工具调用数（用于让用户判断这轮值不值得导「过程」）。 */
+function countToolCalls(turn: Turn): number {
+  let n = 0
+  for (const message of turn.assistants) {
+    for (const block of message.blocks) {
+      if (block.kind === 'tool') n += 1
+    }
+  }
+  return n
+}
+
+/**
+ * 轮次清单：给「选择导出哪些轮」的 UI 用。
+ *
+ * 只返回摘要与计数，不返回正文——目录不等于内容，选完再走 render 取真的。
+ * 注意这里**不套预设过滤**：目录要展示会话的全部轮次，而不是某档粒度下的轮次。
+ */
+export async function turnSummariesForRequest(
+  ctx: HostContext,
+  rawRequest: unknown,
+  _options: ShareHostOptions = {},
+): Promise<TurnsResponse | ReturnType<typeof errorResponse>> {
+  try {
+    const request = parseRenderRequest({ ...(rawRequest as Record<string, unknown>), preset: 'full' })
+    const snapshot = await ctx.sessionQuery.readSession(request.sessionId)
+    const events = toRawEvents(snapshot)
+    const truncated = events.length > MAX_EVENTS ? events.slice(0, MAX_EVENTS) : events
+    const model = project(truncated, { sessionId: request.sessionId })
+
+    const turns: TurnSummary[] = model.turns.map((turn) => {
+      const summary: TurnSummary = {
+        index: turn.index,
+        summary: userSummary(turn),
+        assistants: turn.assistants.length,
+        toolCalls: countToolCalls(turn),
+      }
+      if (turn.user?.at !== undefined) summary.at = turn.user.at
+      return summary
+    })
+
+    return { turns, total: model.turns.length }
+  } catch (error) {
+    return errorResponse(error)
+  }
+}
+
 /** readSession 的事件转成本包的 RawEvent；顺带把 seq/time 收敛成数字。 */
 export function toRawEvents(snapshot: LogSnapshot): RawEvent[] {
   const events = Array.isArray(snapshot.events) ? snapshot.events : []
@@ -183,6 +253,7 @@ function defaultTimeZone(): string | undefined {
 export function createHandlers(ctx: HostContext, options: ShareHostOptions = {}) {
   return {
     'share-html/capabilities': (args: unknown) => capabilitiesForRequest(args),
+    'share-html/turns': (args: unknown) => turnSummariesForRequest(ctx, args, options),
     'share-html/render': (args: unknown) => renderForRequest(ctx, args, options),
     'share-html/inspect': async (args: unknown) => {
       // inspect 走同一条链路，只是不把 HTML 回传：用于弹窗里"选完就能看到规模"

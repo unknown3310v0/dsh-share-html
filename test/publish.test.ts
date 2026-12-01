@@ -74,6 +74,25 @@ test('发布：cordis.patch.yml 的 name 是裸包名', () => {
   assert.equal(/^\s*#.*空壳/m.test(text), false, '注释不应再描述已过时的实现状态')
 })
 
+test('发布：VERSION 常量与 package.json 同步', () => {
+  // VERSION 会写进每份产物的 <meta name="generator">，两边不一致就等于对外报错版本号。
+  // 它是手写常量（内核要能被打成独立 bundle，读不到 package.json），只能靠这条测试盯着。
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+  const source = fs.readFileSync(path.join(root, 'src/host/index.ts'), 'utf8')
+  const match = source.match(/export const VERSION = '([^']+)'/)
+  assert.ok(match, 'src/host/index.ts 里应有 VERSION 常量')
+  assert.equal(match![1], pkg.version, `VERSION (${match![1]}) 与 package.json (${pkg.version}) 不一致`)
+})
+
+test('发布：构建产物里的版本号与 package.json 一致', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+  const built = fs.readFileSync(kernel, 'utf8')
+  assert.ok(
+    built.includes(`"${pkg.version}"`) || built.includes(`'${pkg.version}'`),
+    `kernel.js 里找不到 ${pkg.version}，可能改了 VERSION 却没 npm run build`,
+  )
+})
+
 function runNode(args: string[]): { stdout: string } {
   const stdout = execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8' })
   return { stdout }

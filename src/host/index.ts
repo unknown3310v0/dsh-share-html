@@ -14,7 +14,7 @@ import { redact as redactModel, type RedactOptions, type RedactStats } from './r
 import { renderHtml, shareFilename, type RenderMeta, type RenderResult } from './html.ts'
 import type { RawEvent } from './events.ts'
 
-export const VERSION = '0.1.0'
+export const VERSION = '0.2.0'
 
 export interface ExportInput {
   events: readonly RawEvent[]

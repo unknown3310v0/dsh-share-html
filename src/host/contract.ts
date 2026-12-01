@@ -209,6 +209,29 @@ export interface RenderResponse {
   redaction: { total: number; mode: string; hits: Record<string, number> }
 }
 
+/**
+ * 轮次清单的一行：给「选择导出哪些轮」用的目录，不含正文。
+ * 只带摘要，是为了让一次列目录不把整段会话正文搬过 RPC。
+ */
+export interface TurnSummary {
+  /** 1-based 轮次序号，与 render 请求的 turns 对齐 */
+  index: number
+  /** 该轮用户提问的首行摘要（截断后），空轮次给空串 */
+  summary: string
+  /** 该轮助手回复条数 */
+  assistants: number
+  /** 该轮是否有工具调用（用户判断要不要导「过程」的线索） */
+  toolCalls: number
+  /** 该轮用户消息的时间（epoch ms），取不到则缺省 */
+  at?: number
+}
+
+export interface TurnsResponse {
+  turns: TurnSummary[]
+  /** 总轮数（含被后续过滤丢弃前的原始轮数） */
+  total: number
+}
+
 /** 错误响应的统一形状（Client 侧据此显示可读原因）。 */
 export interface ErrorResponse {
   __error: true
