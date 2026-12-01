@@ -7,7 +7,7 @@ import { project } from '../src/host/project.ts'
 import { applySharePolicy, shareOptions } from '../src/host/policy.ts'
 import { redact } from '../src/host/redact.ts'
 import { exportSession } from '../src/host/index.ts'
-import { formatBytes, formatDuration, formatTime, renderHtml, shareFilename, slugify } from '../src/host/html.ts'
+import { formatBytes, formatTime, renderHtml, shareFilename, slugify } from '../src/host/html.ts'
 import { TOKENS } from '../src/host/tokens.generated.ts'
 import { sampleEvents, twoTurnEvents, T0 } from './fixtures.ts'
 
@@ -316,8 +316,7 @@ test('M6 conversation 档在长会话里明显更小', () => {
   }
   const conv = exportSession({ events, preset: 'conversation', exportedAt: NOW }).html
   const full = exportSession({ events, preset: 'full', exportedAt: NOW }).html
-  // 比值随结构微调会浮动（工具组壳也占字节），断言"显著更小"而不是钉死 3 倍
-  assert.ok(conv.length * 2 < full.length, `conversation(${conv.length}) 应显著小于 full(${full.length})`)
+  assert.ok(conv.length * 3 < full.length, 'conversation 应显著小于 full')
 })
 
 test('两轮样例在产物里按顺序出现', () => {
@@ -348,11 +347,11 @@ function eventsWithModel(steps: number) {
   return events
 }
 
-test('模型名渲染在轮次头里，不在正文末尾', () => {
+test('模型名渲染在消息头部，不在正文末尾', () => {
   const { html } = exportSession({ events: eventsWithModel(1), preset: 'full', exportedAt: NOW })
-  const head = html.indexOf('<span class="msg-model">deepseek-v4.1-flash</span>')
-  const body = html.indexOf('第 1 步')
-  assert.ok(head > 0, '轮次头应渲染模型名')
+  const head = html.indexOf('<header class="msg-head"><span class="msg-model">deepseek-v4.1-flash</span></header>')
+  const body = html.indexOf('<p>问题</p>') >= 0 ? html.indexOf('问题') : html.indexOf('第 1 步')
+  assert.ok(head > 0, '头部应渲染模型名')
   assert.ok(head < body, '模型名必须在正文之前')
   // 旧实现会在 article 末尾追加一个 div，这里确认它没了
   assert.equal(html.match(/<div class="msg-model">/), null, '正文末尾不应再有模型署名')
@@ -366,168 +365,10 @@ test('一轮多个 step 只署名一次', () => {
   }
 })
 
-test('modelMeta 关闭时轮次头里不出现模型名', () => {
+test('modelMeta 关闭时连头部都不渲染，不留空行', () => {
   for (const preset of ['conversation', 'process'] as const) {
     const { html } = exportSession({ events: eventsWithModel(1), preset, exportedAt: NOW })
+    assert.equal(html.match(/class="msg-head"/), null, `${preset} 档不应有消息头`)
     assert.equal(html.match(/deepseek-v4\.1-flash/), null, `${preset} 档不应出现模型名`)
   }
-})
-
-// ---------------------------------------------------------------------------
-// 轮次头：已完成 + 用时（对齐 DSH 原会话）
-// ---------------------------------------------------------------------------
-
-/** 造一轮带 turn/end 的事件。 */
-function eventsWithTurnEnd(durationMs: number, reason = 'completed') {
-  return [
-    { type: 'user/message', seq: 1, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '问题' }], source: { kind: 'user' } } },
-    { type: 'assistant/message', seq: 2, time: T0 + 100, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '回答' }] } } },
-    { type: 'turn/end', seq: 3, time: T0 + durationMs, data: { turn: 1, reason: { kind: reason } } },
-  ]
-}
-
-test('轮次头显示「已完成，用时 X分Y秒」', () => {
-  // 9 分 52 秒 = 592000ms
-  const { html } = exportSession({ events: eventsWithTurnEnd(592_000), preset: 'conversation', exportedAt: NOW })
-  assert.match(html, /已完成/)
-  assert.match(html, /用时 9分52秒/)
-})
-
-test('轮次头是可折叠的 details，且默认展开', () => {
-  const { html } = exportSession({ events: eventsWithTurnEnd(592_000), preset: 'conversation', exportedAt: NOW })
-  assert.match(html, /<details class="turn" open>/, '轮次应为 details 且默认展开')
-  assert.match(html, /<summary class="turn-head">/, '头部应为 summary，才能点击折叠')
-})
-
-test('没有 turn/end 时不显示耗时，也不留空头', () => {
-  const events = [
-    { type: 'user/message', seq: 1, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '问题' }], source: { kind: 'user' } } },
-    { type: 'assistant/message', seq: 2, time: T0 + 100, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '回答' }] } } },
-  ]
-  const { html } = exportSession({ events, preset: 'conversation', exportedAt: NOW })
-  // 只看 <main> 里的真实内容：CSS 注释里也写着「用时」，不能拿整份文件做匹配
-  const body = html.slice(html.indexOf('<main'), html.indexOf('</main>'))
-  assert.equal(body.match(/用时/), null, '不该凭空造一个耗时')
-  assert.equal(body.match(/class="turn-head"/), null, '没有可显示的头就不该渲染轮次头')
-})
-
-test('非 completed 的状态如实显示', () => {
-  const { html } = exportSession({ events: eventsWithTurnEnd(1000, 'aborted'), preset: 'conversation', exportedAt: NOW })
-  assert.match(html, /已中止/)
-})
-
-test('formatDuration 的边界', () => {
-  assert.equal(formatDuration(0), '不足1秒')
-  assert.equal(formatDuration(999), '不足1秒')
-  assert.equal(formatDuration(1000), '1秒')
-  assert.equal(formatDuration(59_000), '59秒')
-  assert.equal(formatDuration(60_000), '1分0秒')
-  assert.equal(formatDuration(592_000), '9分52秒')
-  assert.equal(formatDuration(3_600_000), '1小时0分0秒')
-  assert.equal(formatDuration(3_661_000), '1小时1分1秒')
-})
-
-// ---------------------------------------------------------------------------
-// 一轮之内的层次：过程收进折叠，最终回答直接可见
-// ---------------------------------------------------------------------------
-
-/** 造一轮含多步（每步一段说明 + 一个工具调用）再加一条最终回答。 */
-function eventsWithSteps(steps: number) {
-  const events: any[] = [
-    { type: 'user/message', seq: 1, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '问题' }], source: { kind: 'user' } } },
-  ]
-  let seq = 2
-  for (let i = 0; i < steps; i++) {
-    events.push({
-      type: 'assistant/message', seq: seq++, time: T0 + 10 * (i + 1),
-      data: { turn: 1, step: i + 1, message: { role: 'assistant', content: [{ type: 'text', text: `中间第${i + 1}步` }] } },
-    })
-    events.push({
-      type: 'tool/call', seq: seq++, time: T0 + 10 * (i + 1) + 1,
-      data: { turn: 1, step: i + 1, callId: `c${i}`, name: 'bash', arguments: '{"command":"ls"}' },
-    })
-    events.push({
-      type: 'tool/result', seq: seq++, time: T0 + 10 * (i + 1) + 2,
-      data: { turn: 1, step: i + 1, message: { role: 'tool', source: { kind: 'tool', callId: `c${i}` }, toolCallId: `c${i}`, content: [{ type: 'text', text: `输出${i}` }] } },
-    })
-  }
-  events.push({
-    type: 'assistant/message', seq: seq++, time: T0 + 9999,
-    data: { turn: 1, step: steps + 1, message: { role: 'assistant', content: [{ type: 'text', text: '这是最终回答' }] } },
-  })
-  events.push({ type: 'turn/end', seq: seq++, time: T0 + 10000, data: { turn: 1, reason: { kind: 'completed' } } })
-  return events
-}
-
-test('助手回复永不被折叠，工具调用各自可折叠', () => {
-  const { html } = exportSession({ events: eventsWithSteps(3), preset: 'process', exportedAt: NOW })
-  const body = html.slice(html.indexOf('<main'), html.indexOf('</main>'))
-
-  // 正文必须直接可见：不能出现在「收起状态」的 details 里。
-  // 轮次头是 <details class="turn" open>，包着正文是对的；工具组才是收起的。
-  for (const text of ['中间第1步', '中间第2步', '中间第3步', '这是最终回答']) {
-    const at = body.indexOf(text)
-    assert.ok(at > 0, `应包含「${text}」`)
-    const before = body.slice(0, at)
-    // 未闭合的 details 里，是否有一个不带 open 的（= 收起的）
-    const stack: string[] = []
-    for (const m of before.matchAll(/<details([^>]*)>|<\/details>/g)) {
-      if (m[0] === '</details>') stack.pop()
-      else stack.push(m[1]!.includes('open') ? 'open' : 'closed')
-    }
-    assert.equal(stack.includes('closed'), false, `「${text}」被折进了收起的 details 里`)
-  }
-
-  // 工具聚合成「调用 N 次工具」。这里每个步骤只有一次调用、
-  // 且步骤之间夹着正文，所以是三个独立的组而不是一个「调用 3 次」——
-  // 聚合只发生在同一段连续的工具调用上。
-  const labels = [...body.matchAll(/调用 (\d+) 次工具/g)].map((m) => m[1])
-  assert.deepEqual(labels, ['1', '1', '1'], '每次调用各成一组')
-  assert.equal((body.match(/<details class="tool-group"/g) ?? []).length, 3)
-})
-
-test('工具组默认收起，正文默认可见', () => {
-  const { html } = exportSession({ events: eventsWithSteps(2), preset: 'process', exportedAt: NOW })
-  // 工具组不带 open：默认收起
-  assert.match(html, /<details class="tool-group" data-kind="tool-group">/, '工具组默认应收起')
-  // 轮次头带 open：默认展开，读者一进来就看到内容
-  assert.match(html, /<details class="turn" open>/, '轮次头默认应展开')
-})
-
-test('一轮只有一条消息时不额外套过程块', () => {
-  const events = [
-    { type: 'user/message', seq: 1, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '问题' }], source: { kind: 'user' } } },
-    { type: 'assistant/message', seq: 2, time: T0 + 10, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '唯一回答' }] } } },
-    { type: 'turn/end', seq: 3, time: T0 + 1000, data: { turn: 1, reason: { kind: 'completed' } } },
-  ]
-  const { html } = exportSession({ events, preset: 'process', exportedAt: NOW })
-  assert.equal(html.match(/data-kind="steps"/), null, '单条消息不该有过程块')
-  assert.ok(html.includes('唯一回答'), '回答应可见')
-})
-
-test('多轮之间不互相折叠：每轮各自一个 turn', () => {
-  const T = T0
-  const events = [
-    { type: 'user/message', seq: 1, time: T, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '第一问' }], source: { kind: 'user' } } },
-    { type: 'assistant/message', seq: 2, time: T + 10, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '中间1' }] } } },
-    { type: 'assistant/message', seq: 3, time: T + 20, data: { turn: 1, step: 2, message: { role: 'assistant', content: [{ type: 'text', text: '第一答' }] } } },
-    { type: 'turn/end', seq: 4, time: T + 1000, data: { turn: 1, reason: { kind: 'completed' } } },
-    { type: 'user/message', seq: 5, time: T + 2000, data: { role: 'user', id: 'u2', content: [{ type: 'text', text: '第二问' }], source: { kind: 'user' } } },
-    { type: 'assistant/message', seq: 6, time: T + 2010, data: { turn: 2, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '第二答' }] } } },
-    { type: 'turn/end', seq: 7, time: T + 3000, data: { turn: 2, reason: { kind: 'completed' } } },
-  ]
-  const { html } = exportSession({ events, preset: 'conversation', exportedAt: NOW })
-  const body = html.slice(html.indexOf('<main'), html.indexOf('</main>'))
-
-  // 两轮各有一个 turn 折叠
-  assert.equal((body.match(/<details class="turn" open>/g) ?? []).length, 2, '两轮应各有自己的 turn')
-
-  // 关键：第一个 turn 里不能出现第二轮的内容。
-  // 用 </article> 切，不能用 </details>：其中还有过程块自己的 details。
-  const firstStart = body.indexOf('<details class="turn" open>')
-  const firstEnd = body.indexOf('</article>', firstStart)
-  const firstTurn = body.slice(firstStart, firstEnd)
-  assert.ok(firstTurn.includes('第一答'), '第一轮应含自己的回答')
-  assert.equal(firstTurn.includes('第二问'), false, '第一轮不该吞掉第二轮的提问')
-  assert.equal(firstTurn.includes('第二答'), false, '第一轮不该吞掉第二轮的回答')
 })

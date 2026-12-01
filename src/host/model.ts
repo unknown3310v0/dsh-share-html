@@ -122,10 +122,6 @@ export interface Turn {
   index: number
   user: Message | null
   assistants: Message[]
-  /** 该轮的收尾状态，来自 turn/end 的 reason.kind；没有 turn/end 则缺省 */
-  status?: string
-  /** 该轮耗时（ms）：turn/end 时间减去该轮开始时间。取不到则缺省 */
-  durationMs?: number
 }
 
 export interface SessionModel {
