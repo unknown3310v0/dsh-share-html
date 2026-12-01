@@ -16,6 +16,9 @@
 
 ## 安装
 
+> 给同事/领导的完整安装指引（含排错、与同类插件的对比）见 **[INSTALL.md](INSTALL.md)**。
+
+
 ```bash
 dsh plugin --profile web add dsh-share-html
 ```
