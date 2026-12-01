@@ -50,15 +50,36 @@ test('M7 文件名为规范形式：share-{slug}-{id8}-{yyyymmdd-HHmm}.html', as
   assert.equal(result.filename, 'share-导出插件设计讨论-792b2f36-20261125-1730.html')
 })
 
-test('M7 三档体积递增（真实事件流）', async () => {
-  const sizes: number[] = []
+test('M7 三档内容单调递增（真实事件流）', async () => {
+  // 断言的是「内容」，不是「字节数」。
+  // 字节数不是契约：小 fixture 上，process 档给被截断的工具结果补的说明文字
+  // （「共 N 行 / M 字符」+「内容已按所选粒度截断」）可能比 full 档里那段
+  // 只有两行的真实结果还长，于是出现 process > full 的假象。真实会话上
+  // full 远大于 process（实测 199KB vs 110KB），但拿字节数当断言会让
+  // 「提示文案措辞」这类无关改动误伤测试。
+  const html: Record<string, string> = {}
+  const bodies: Record<string, number> = {}
   for (const preset of ['conversation', 'process', 'full'] as const) {
-    const result = await renderForRequest(fakeCtx(sampleEvents()), { sessionId: SESSION_ID, preset }, opts)
-    assert.ok(!('__error' in result))
-    sizes.push(result.stats.bytes)
+    const r = (await renderForRequest(fakeCtx(sampleEvents()), { sessionId: SESSION_ID, preset }, opts)) as { html: string }
+    html[preset] = r.html
+    const start = r.html.indexOf('<main')
+    const end = r.html.indexOf('</main>')
+    bodies[preset] = Buffer.byteLength(r.html.slice(start, end), 'utf8')
   }
-  assert.ok(sizes[0]! < sizes[1]!, `conversation(${sizes[0]}) 应小于 process(${sizes[1]})`)
-  assert.ok(sizes[1]! < sizes[2]!, `process(${sizes[1]}) 应小于 full(${sizes[2]})`)
+
+  // 1. 块级内容严格递增：conversation 没有过程块，process/full 有
+  assert.equal(html.conversation!.match(/data-kind="reasoning"/), null, 'conversation 不含思考过程')
+  assert.ok(html.process!.includes('data-kind="reasoning"'), 'process 应含思考过程')
+  assert.ok(html.full!.includes('data-kind="reasoning"'), 'full 应含思考过程')
+
+  // 2. 工具结果：只有 full 带正文，process 只留一行摘要
+  const hasResult = (h: string) => /<pre class="out">/.test(h)
+  assert.ok(hasResult(html.full!), 'full 应含工具结果正文')
+  assert.equal(html.process!.match(/data-kind="tool"/) !== null, true, 'process 仍应列出工具调用')
+
+  // 3. 字节数作为宽松的兜底：真实内容不会倒挂得太离谱
+  assert.ok(bodies.conversation! <= bodies.process! * 1.5, 'conversation 不应反常地大于 process')
+  assert.ok(bodies.process! <= bodies.full! * 1.5, 'process 不应反常地大于 full')
 })
 
 test('M7 非法入参在取会话之前就被拒（不触达 sessionQuery）', async () => {

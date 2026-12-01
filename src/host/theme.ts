@@ -290,6 +290,58 @@ details.process > summary::after {
 
 details.process[open] > summary::after { transform: rotate(45deg); }
 
+/* ---------- 轮次头（已完成，用时 9分52秒） ---------- */
+
+/* 与 .process 同一套折叠手感：同一个箭头、同一处对齐、同样只在悬停/tab 时回应。 */
+details.turn {
+  margin: 2px 0;
+}
+
+details.turn > summary.turn-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 2px 0;
+  cursor: pointer;
+  list-style: none;
+  color: var(--dsh-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+details.turn > summary.turn-head::-webkit-details-marker { display: none; }
+
+details.turn > summary.turn-head::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--dsh-duration-fast) var(--dsh-ease-in-out);
+}
+
+details.turn[open] > summary.turn-head::after { transform: rotate(45deg); }
+
+.turn-head .turn-meta { font-variant-numeric: tabular-nums; }
+.turn-head .msg-model { color: var(--dsh-label-caption); }
+
+details.turn > summary.turn-head:focus-visible {
+  outline: 1.5px solid var(--dsh-link);
+  outline-offset: 2px;
+  border-radius: var(--dsh-radius-sm);
+}
+
+@media (hover: hover) {
+  details.turn > summary.turn-head:hover { color: var(--dsh-label-secondary); }
+}
+
+/* 展开后正文与头部左边缘对齐，不额外缩进（这一层不是"过程"的子项） */
+.turn-body { margin: 2px 0 0; }
+.turn-body > *:first-child { margin-top: 0; }
+
 @media (hover: hover) {
   details.process > summary:hover { color: var(--dsh-label-secondary); }
 }

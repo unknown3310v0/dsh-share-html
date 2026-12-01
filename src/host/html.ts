@@ -9,7 +9,7 @@
  * - 所有文本走 `esc()`；模型输出永远进不了标签位置。
  */
 
-import type { Block, Message, SessionModel, ToolCallBlock } from './model.ts'
+import type { Block, Message, SessionModel, ToolCallBlock, Turn } from './model.ts'
 import { renderMarkdown, esc, safeHref } from './md.ts'
 import { themeCss } from './theme.ts'
 import { THEME_VERSION } from './tokens.generated.ts'
@@ -74,11 +74,7 @@ export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderRe
     }
     // 一轮的助手输出收成一个 article，避免每 step 一个容器把间距撑散
     if (assistantBlocks.length) {
-      // 模型名放在消息头部左侧，与 DSH 原会话一致；不带它时头部整体省略
-      const head = turnModels.length
-        ? `<header class="msg-head"><span class="msg-model">${turnModels.map(esc).join(' · ')}</span></header>\n`
-        : ''
-      body.push(`<article class="msg" data-role="assistant">\n${head}${assistantBlocks.join('\n')}\n</article>`)
+      body.push(renderTurnArticle(turn, assistantBlocks, turnModels))
     }
   }
 
@@ -214,6 +210,44 @@ function renderUserMessage(msg: Message): string {
     }
   }
   return `<article class="msg" data-role="user">\n${parts.join('\n')}\n</article>`
+}
+
+/**
+ * 一轮的助手输出。
+ *
+ * 结构对齐 DSH 原会话：一个可折叠的轮次头「已完成，用时 9分52秒」，
+ * 展开后是过程与最终回答；收起时只留头部。
+ *
+ * 折叠与否是读者的事：`<details>` 带 `open` 表示默认展开。
+ * 这里默认展开——导出的是一份要读的记录，不是要点的车轮；
+ * 想让它默认收起，删掉 `open` 即可（CSS 与脚本都不用动）。
+ */
+function renderTurnArticle(turn: Turn, blocks: string[], models: string[]): string {
+  const status = statusLabel(turn.status)
+  const duration = turn.durationMs !== undefined ? formatDuration(turn.durationMs) : ''
+  const metaParts = [status, duration ? `用时 ${duration}` : ''].filter(Boolean)
+  const metaHtml = metaParts.length
+    ? `<span class="turn-meta">${esc(metaParts.join('，'))}</span>`
+    : ''
+  const modelHtml = models.length
+    ? `<span class="msg-model">${models.map(esc).join(' · ')}</span>`
+    : ''
+
+  // 没有状态也没有模型名时，整个头部不渲染，避免留一条空行
+  const head = metaHtml || modelHtml
+    ? `<summary class="turn-head">${metaHtml}${modelHtml}</summary>\n`
+    : ''
+
+  if (!head) {
+    return `<article class="msg" data-role="assistant">\n${blocks.join('\n')}\n</article>`
+  }
+  return `<article class="msg" data-role="assistant">
+<details class="turn" open>
+${head}<div class="turn-body">
+${blocks.join('\n')}
+</div>
+</details>
+</article>`
 }
 
 function renderAssistantMessage(msg: Message): string {
@@ -389,6 +423,44 @@ export function formatBytes(bytes: number): string {
     unit += 1
   }
   return `${value >= 10 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`
+}
+
+/**
+ * 把毫秒格式化成 DSH 那种「9分52秒」。
+ *
+ * 与 DSH 一致：满 1 小时才出现「小时」，不足 1 秒显示「不足1秒」。
+ * 不显示毫秒——它是给人读的，不是给比对用的。
+ */
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return ''
+  // 向下取整：999ms 说成「1秒」会让人以为跑满了 1 秒，
+  // 「不足1秒」才是这段时间的真实描述。
+  const totalSeconds = Math.floor(ms / 1000)
+  if (totalSeconds < 1) return '不足1秒'
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  if (hours > 0) return `${hours}小时${minutes}分${seconds}秒`
+  if (minutes > 0) return `${minutes}分${seconds}秒`
+  return `${seconds}秒`
+}
+
+/** 轮次状态 → 中文文案。未知状态原样返回，宁可显示英文也不要显示空白。 */
+export function statusLabel(status: string | undefined): string {
+  switch (status) {
+    case 'completed':
+      return '已完成'
+    case 'aborted':
+      return '已中止'
+    case 'failed':
+      return '失败'
+    case 'cancelled':
+      return '已取消'
+    case undefined:
+      return ''
+    default:
+      return status
+  }
 }
 
 function presetLabel(preset: string): string {

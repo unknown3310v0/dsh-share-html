@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="dsh-share-html 0.2.1">
+<meta name="dsh-share-theme" content="0.2.2-rc.5">
+<meta name="dsh-share-warnings" content="none">
+<meta name="dsh-share-preset" content="process">
+<meta name="dsh-share-redacted" content="true">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>示例：排查订单服务超时</title>
+<style>
+/* DSH 设计令牌快照 0.2.2-rc.5 —— 字面值内联，导出后独立可用 */
+:root {
+  --dsh-bg-base: #fff;
+  --dsh-bg-layer-1: #fff;
+  --dsh-bg-layer-2: #fff;
+  --dsh-bg-layer-3: #fff;
+  --dsh-bg-overlay: #e9ecf2;
+  --dsh-border-l1: #0000000a;
+  --dsh-border-l2: #0000001a;
+  --dsh-border-l3: #0000001f;
+  --dsh-border-l4: #00000029;
+  --dsh-label-primary: #0f1115;
+  --dsh-label-secondary: #61666b;
+  --dsh-label-tertiary: #81858c;
+  --dsh-label-caption: #adb2b8;
+  --dsh-label-on-color: #fff;
+  --dsh-brand-text: #0f1115;
+  --dsh-link: #4176e6;
+  --dsh-markdown-code-block: #f9fafb;
+  --dsh-markdown-code-block-banner: #f9fafb;
+  --dsh-markdown-inline-code: #fafafa;
+  --dsh-markdown-tag: #f1f3f5;
+  --dsh-markdown-citation: #ebeef2;
+  --dsh-state-success-primary: #22c55e;
+  --dsh-state-error-primary: #ec1313;
+  --dsh-state-warn-primary: #f59e0b;
+  --dsh-state-done-primary: #7c3aed;
+  --dsh-interactive-bg-hover: #2631480f;
+  --dsh-button-primary-fill: #0f1115;
+  --dsh-button-primary-hover: #43454a;
+  --dsh-bg-mask-2: #0000001f;
+  --dsh-bg-skeleton: #0000000a;
+  --dsh-tooltip-bg: #2c2c2e;
+  --dsh-tooltip-label: #fff;
+  --dsh-toast-bg: #353638;
+  --dsh-toast-label: #fff;
+  --dsh-bubble: #edf3fe;
+  --dsh-bubble-highlight: #d3e2ff;
+  --dsh-input-major: #fff;
+  --dsh-tip: #f5f6f7;
+  --dsh-code-string: #2f4c8f;
+  --dsh-code-number: #7c3aed;
+  --dsh-code-keyword: #2563eb;
+  --dsh-code-comment: #61666b;
+  --dsh-code-fn: #0f1115;
+  --dsh-code-punct: #61666b;
+  --dsh-code-meta: #0e3074;
+  --dsh-code-tag: #2563eb;
+  --dsh-code-attr: #7c3aed;
+  --dsh-code-add: #233c2c;
+  --dsh-code-del: #570c0c;
+  --dsh-code-hunk: #2563eb;
+  --dsh-radius-xs: 4px;
+  --dsh-radius-sm: 8px;
+  --dsh-radius-md: 12px;
+  --dsh-radius-lg: 16px;
+  --dsh-radius-xl: 20px;
+  --dsh-radius-panel: 28px;
+  --dsh-ease-in-out: cubic-bezier(.4, 0, .2, 1);
+  --dsh-duration: .2s;
+  --dsh-duration-fast: .1s;
+  --dsh-font-text: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --dsh-font-code: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei";
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+  --dsh-bg-base: #151517;
+  --dsh-bg-layer-1: #232324;
+  --dsh-bg-layer-2: #2c2c2e;
+  --dsh-bg-layer-3: #353638;
+  --dsh-bg-overlay: #61666b;
+  --dsh-border-l1: #ffffff0f;
+  --dsh-border-l2: #ffffff1f;
+  --dsh-border-l3: #ffffff29;
+  --dsh-border-l4: #fff3;
+  --dsh-label-primary: #f9fafb;
+  --dsh-label-secondary: #cfd3d6;
+  --dsh-label-tertiary: #adb2b8;
+  --dsh-label-caption: #81858c;
+  --dsh-label-on-color: #fff;
+  --dsh-brand-text: #f9fafb;
+  --dsh-link: #7aaaff;
+  --dsh-markdown-code-block: #1b1b1c;
+  --dsh-markdown-code-block-banner: #2c2c2e;
+  --dsh-markdown-inline-code: #292929;
+  --dsh-markdown-tag: #2c2c2e;
+  --dsh-markdown-citation: #353638;
+  --dsh-state-success-primary: #22c55e;
+  --dsh-state-error-primary: #f25a5a;
+  --dsh-state-warn-primary: #f59e0b;
+  --dsh-state-done-primary: #a78bfa;
+  --dsh-interactive-bg-hover: #ffffff14;
+  --dsh-button-primary-fill: #f9fafb;
+  --dsh-button-primary-hover: #ebeef2;
+  --dsh-bg-mask-2: #0003;
+  --dsh-bg-skeleton: #ffffff14;
+  --dsh-tooltip-bg: #43454a;
+  --dsh-tooltip-label: #fff;
+  --dsh-toast-bg: #43454a;
+  --dsh-toast-label: #fff;
+  --dsh-bubble: #2c2c2e;
+  --dsh-bubble-highlight: #43454a;
+  --dsh-input-major: #2c2c2e;
+  --dsh-tip: #353638;
+  --dsh-code-string: #7aaaff;
+  --dsh-code-number: #a78bfa;
+  --dsh-code-keyword: #7aaaff;
+  --dsh-code-comment: #979da6;
+  --dsh-code-fn: #f9fafb;
+  --dsh-code-punct: #adb2b8;
+  --dsh-code-meta: #93c5fd;
+  --dsh-code-tag: #7aaaff;
+  --dsh-code-attr: #a78bfa;
+  --dsh-code-add: #4ed17e;
+  --dsh-code-del: #f25a5a;
+  --dsh-code-hunk: #7aaaff;
+  }
+}
+
+/* 显式主题覆盖：允许读者手动切到任意一套（无需脚本，靠 data-theme） */
+:root[data-theme="light"] {
+  --dsh-bg-base: #fff;
+  --dsh-bg-layer-1: #fff;
+  --dsh-bg-layer-2: #fff;
+  --dsh-bg-layer-3: #fff;
+  --dsh-bg-overlay: #e9ecf2;
+  --dsh-border-l1: #0000000a;
+  --dsh-border-l2: #0000001a;
+  --dsh-border-l3: #0000001f;
+  --dsh-border-l4: #00000029;
+  --dsh-label-primary: #0f1115;
+  --dsh-label-secondary: #61666b;
+  --dsh-label-tertiary: #81858c;
+  --dsh-label-caption: #adb2b8;
+  --dsh-label-on-color: #fff;
+  --dsh-brand-text: #0f1115;
+  --dsh-link: #4176e6;
+  --dsh-markdown-code-block: #f9fafb;
+  --dsh-markdown-code-block-banner: #f9fafb;
+  --dsh-markdown-inline-code: #fafafa;
+  --dsh-markdown-tag: #f1f3f5;
+  --dsh-markdown-citation: #ebeef2;
+  --dsh-state-success-primary: #22c55e;
+  --dsh-state-error-primary: #ec1313;
+  --dsh-state-warn-primary: #f59e0b;
+  --dsh-state-done-primary: #7c3aed;
+  --dsh-interactive-bg-hover: #2631480f;
+  --dsh-button-primary-fill: #0f1115;
+  --dsh-button-primary-hover: #43454a;
+  --dsh-bg-mask-2: #0000001f;
+  --dsh-bg-skeleton: #0000000a;
+  --dsh-tooltip-bg: #2c2c2e;
+  --dsh-tooltip-label: #fff;
+  --dsh-toast-bg: #353638;
+  --dsh-toast-label: #fff;
+  --dsh-bubble: #edf3fe;
+  --dsh-bubble-highlight: #d3e2ff;
+  --dsh-input-major: #fff;
+  --dsh-tip: #f5f6f7;
+  --dsh-code-string: #2f4c8f;
+  --dsh-code-number: #7c3aed;
+  --dsh-code-keyword: #2563eb;
+  --dsh-code-comment: #61666b;
+  --dsh-code-fn: #0f1115;
+  --dsh-code-punct: #61666b;
+  --dsh-code-meta: #0e3074;
+  --dsh-code-tag: #2563eb;
+  --dsh-code-attr: #7c3aed;
+  --dsh-code-add: #233c2c;
+  --dsh-code-del: #570c0c;
+  --dsh-code-hunk: #2563eb;
+  --dsh-radius-xs: 4px;
+  --dsh-radius-sm: 8px;
+  --dsh-radius-md: 12px;
+  --dsh-radius-lg: 16px;
+  --dsh-radius-xl: 20px;
+  --dsh-radius-panel: 28px;
+  --dsh-ease-in-out: cubic-bezier(.4, 0, .2, 1);
+  --dsh-duration: .2s;
+  --dsh-duration-fast: .1s;
+  --dsh-font-text: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --dsh-font-code: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei";
+}
+:root[data-theme="dark"] {
+  --dsh-bg-base: #151517;
+  --dsh-bg-layer-1: #232324;
+  --dsh-bg-layer-2: #2c2c2e;
+  --dsh-bg-layer-3: #353638;
+  --dsh-bg-overlay: #61666b;
+  --dsh-border-l1: #ffffff0f;
+  --dsh-border-l2: #ffffff1f;
+  --dsh-border-l3: #ffffff29;
+  --dsh-border-l4: #fff3;
+  --dsh-label-primary: #f9fafb;
+  --dsh-label-secondary: #cfd3d6;
+  --dsh-label-tertiary: #adb2b8;
+  --dsh-label-caption: #81858c;
+  --dsh-label-on-color: #fff;
+  --dsh-brand-text: #f9fafb;
+  --dsh-link: #7aaaff;
+  --dsh-markdown-code-block: #1b1b1c;
+  --dsh-markdown-code-block-banner: #2c2c2e;
+  --dsh-markdown-inline-code: #292929;
+  --dsh-markdown-tag: #2c2c2e;
+  --dsh-markdown-citation: #353638;
+  --dsh-state-success-primary: #22c55e;
+  --dsh-state-error-primary: #f25a5a;
+  --dsh-state-warn-primary: #f59e0b;
+  --dsh-state-done-primary: #a78bfa;
+  --dsh-interactive-bg-hover: #ffffff14;
+  --dsh-button-primary-fill: #f9fafb;
+  --dsh-button-primary-hover: #ebeef2;
+  --dsh-bg-mask-2: #0003;
+  --dsh-bg-skeleton: #ffffff14;
+  --dsh-tooltip-bg: #43454a;
+  --dsh-tooltip-label: #fff;
+  --dsh-toast-bg: #43454a;
+  --dsh-toast-label: #fff;
+  --dsh-bubble: #2c2c2e;
+  --dsh-bubble-highlight: #43454a;
+  --dsh-input-major: #2c2c2e;
+  --dsh-tip: #353638;
+  --dsh-code-string: #7aaaff;
+  --dsh-code-number: #a78bfa;
+  --dsh-code-keyword: #7aaaff;
+  --dsh-code-comment: #979da6;
+  --dsh-code-fn: #f9fafb;
+  --dsh-code-punct: #adb2b8;
+  --dsh-code-meta: #93c5fd;
+  --dsh-code-tag: #7aaaff;
+  --dsh-code-attr: #a78bfa;
+  --dsh-code-add: #4ed17e;
+  --dsh-code-del: #f25a5a;
+  --dsh-code-hunk: #7aaaff;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--dsh-bg-base);
+  color: var(--dsh-label-primary);
+  font-family: var(--dsh-font-text);
+  font-size: 14px;
+  line-height: 24px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a { color: var(--dsh-link); text-decoration: none; font-weight: 500; }
+a:hover { text-decoration: underline dotted var(--dsh-link); text-underline-offset: 3px; }
+a.ext::after {
+  content: "↗";
+  display: inline-block;
+  margin-left: 2px;
+  font-size: .85em;
+  opacity: .7;
+  text-decoration: none;
+}
+
+/* ---------- 文档外壳 ---------- */
+
+.doc {
+  max-width: 748px;
+  margin: 0 auto;
+  padding: 40px 24px 96px;
+}
+
+.doc-header {
+  border-bottom: .5px solid var(--dsh-border-l2);
+  padding-bottom: 20px;
+  margin-bottom: 32px;
+}
+
+.doc-title {
+  margin: 0;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  color: var(--dsh-brand-text);
+  overflow-wrap: anywhere;
+}
+
+.doc-meta {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  color: var(--dsh-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-meta .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.doc-meta .chip + .chip::before {
+  content: "";
+  width: 2px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--dsh-label-caption);
+  margin-right: 9px;
+}
+
+.doc-meta .chip:first-child::before { content: none; }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--dsh-radius-sm);
+  padding: 1px 6px;
+  font-size: 11px;
+  line-height: 18px;
+  background: var(--dsh-markdown-tag);
+  color: var(--dsh-label-secondary);
+}
+
+.badge.warn {
+  background: color-mix(in srgb, var(--dsh-state-warn-primary) 14%, transparent);
+  color: var(--dsh-state-warn-primary);
+}
+
+/* ---------- 消息 ---------- */
+
+main { display: flex; flex-direction: column; gap: 28px; }
+
+.msg { display: flex; flex-direction: column; }
+
+.msg[data-role="user"] {
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.msg[data-role="assistant"] {
+  align-items: stretch;
+  gap: 4px;
+}
+
+.bubble {
+  max-width: min(calc(748px * .702), 82%);
+  background: var(--dsh-bubble);
+  border-radius: var(--dsh-radius-xl);
+  padding: 10px 16px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsh-label-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 消息头部：模型名放左侧，与 DSH 原会话一致。
+   没有模型信息时整个 header 不渲染，不留空行。 */
+.msg-head {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  margin-bottom: 2px;
+}
+
+.msg-model {
+  color: var(--dsh-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 文件元信息 ---------- */
+
+.files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+
+.file-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: 240px;
+  max-width: 100%;
+  min-height: 64px;
+  padding: 8px 12px;
+  border: .5px solid var(--dsh-border-l2);
+  border-radius: var(--dsh-radius-lg);
+  background: var(--dsh-input-major);
+}
+
+.file-type {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--dsh-radius-sm);
+  background: var(--dsh-markdown-tag);
+  color: var(--dsh-label-secondary);
+  font-family: var(--dsh-font-code);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+}
+
+.file-body { min-width: 0; display: flex; flex-direction: column; }
+
+.file-name {
+  color: var(--dsh-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-meta { color: var(--dsh-label-tertiary); font-size: 12px; line-height: 15px; }
+
+/* ---------- 折叠块（思考 / 工具 / 检索 / 深研） ---------- */
+
+details.process {
+  margin: 2px 0;
+  border-radius: var(--dsh-radius-sm);
+}
+
+details.process > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 2px 0;
+  cursor: pointer;
+  color: var(--dsh-label-tertiary);
+  font-size: 13px;
+  line-height: 20px;
+  list-style: none;
+  user-select: none;
+}
+
+details.process > summary::-webkit-details-marker { display: none; }
+
+details.process > summary::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--dsh-duration-fast) var(--dsh-ease-in-out);
+}
+
+details.process[open] > summary::after { transform: rotate(45deg); }
+
+/* ---------- 轮次头（已完成，用时 9分52秒） ---------- */
+
+/* 与 .process 同一套折叠手感：同一个箭头、同一处对齐、同样只在悬停/tab 时回应。 */
+details.turn {
+  margin: 2px 0;
+}
+
+details.turn > summary.turn-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 2px 0;
+  cursor: pointer;
+  list-style: none;
+  color: var(--dsh-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+details.turn > summary.turn-head::-webkit-details-marker { display: none; }
+
+details.turn > summary.turn-head::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--dsh-duration-fast) var(--dsh-ease-in-out);
+}
+
+details.turn[open] > summary.turn-head::after { transform: rotate(45deg); }
+
+.turn-head .turn-meta { font-variant-numeric: tabular-nums; }
+.turn-head .msg-model { color: var(--dsh-label-caption); }
+
+details.turn > summary.turn-head:focus-visible {
+  outline: 1.5px solid var(--dsh-link);
+  outline-offset: 2px;
+  border-radius: var(--dsh-radius-sm);
+}
+
+@media (hover: hover) {
+  details.turn > summary.turn-head:hover { color: var(--dsh-label-secondary); }
+}
+
+/* 展开后正文与头部左边缘对齐，不额外缩进（这一层不是"过程"的子项） */
+.turn-body { margin: 2px 0 0; }
+.turn-body > *:first-child { margin-top: 0; }
+
+@media (hover: hover) {
+  details.process > summary:hover { color: var(--dsh-label-secondary); }
+}
+
+details.process > summary:focus-visible {
+  outline: 1.5px solid var(--dsh-link);
+  outline-offset: 2px;
+  border-radius: var(--dsh-radius-xs);
+}
+
+.sum-name {
+  flex: none;
+  color: var(--dsh-label-secondary);
+  font-family: var(--dsh-font-code);
+  font-size: 12px;
+}
+
+.sum-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sum-dot {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--dsh-label-caption);
+}
+
+.sum-state {
+  flex: none;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sum-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dsh-state-success-primary);
+}
+
+.sum-state[data-status="error"] { color: var(--dsh-state-error-primary); }
+.sum-state[data-status="error"]::before { background: var(--dsh-state-error-primary); }
+.sum-state[data-status="pending"] { color: var(--dsh-label-tertiary); }
+.sum-state[data-status="pending"]::before { background: var(--dsh-state-warn-primary); }
+
+.process-body {
+  margin: 4px 0 8px 22px;
+  color: var(--dsh-label-tertiary);
+  font-size: 13px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.process-body > *:first-child { margin-top: 0; }
+.process-body > *:last-child { margin-bottom: 0; }
+
+.kv {
+  display: grid;
+  grid-template-columns: minmax(72px, auto) minmax(0, 1fr);
+  gap: 2px 14px;
+  margin: 0 0 8px;
+}
+
+.kv dt {
+  color: var(--dsh-label-caption);
+  font-family: var(--dsh-font-code);
+  font-size: 11px;
+  line-height: 20px;
+}
+
+.kv dd {
+  margin: 0;
+  color: var(--dsh-label-secondary);
+  font-family: var(--dsh-font-code);
+  font-size: 11px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+pre.out {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  max-height: 260px;
+  overflow: auto;
+  border-radius: var(--dsh-radius-sm);
+  background: var(--dsh-markdown-code-block);
+  border: .5px solid var(--dsh-border-l1);
+  font-family: var(--dsh-font-code);
+  font-size: 11px;
+  line-height: 19px;
+  color: var(--dsh-label-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.trunc-note {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--dsh-label-tertiary);
+}
+
+/* ---------- 检索结果 ---------- */
+
+.results { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+
+.result {
+  padding: 8px 12px;
+  border: .5px solid var(--dsh-border-l1);
+  border-radius: var(--dsh-radius-sm);
+  background: var(--dsh-markdown-citation);
+}
+
+.result-title { font-size: 13px; line-height: 20px; color: var(--dsh-label-primary); font-weight: 500; }
+.result-title a { font-weight: 500; }
+.result-site { font-size: 11px; line-height: 16px; color: var(--dsh-label-tertiary); margin-top: 2px; }
+.result-snippet { font-size: 12px; line-height: 20px; color: var(--dsh-label-secondary); margin-top: 4px; }
+
+/* ---------- Markdown 正文 ---------- */
+
+.md {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 24px;
+  color: var(--dsh-label-primary);
+}
+
+.md > *:first-child { margin-top: 0 !important; }
+.md > *:last-child { margin-bottom: 0 !important; }
+
+.md h1 { font-size: 21px; line-height: 30px; font-weight: 700; margin: 32px 0 16px; }
+.md h2 { font-size: 19px; line-height: 28px; font-weight: 700; margin: 32px 0 16px; }
+.md h3 { font-size: 18px; line-height: 26px; font-weight: 700; margin: 32px 0 16px; }
+.md h4 { font-size: 14px; line-height: 24px; font-weight: 600; margin: 16px 0; }
+.md h5, .md h6 { font-size: 14px; line-height: 24px; font-weight: 600; margin: 16px 0; color: var(--dsh-label-secondary); }
+.md h1 strong, .md h2 strong, .md h3 strong, .md h4 strong { font-weight: inherit; }
+.md h1 code, .md h2 code, .md h3 code, .md h4 code { font: inherit; font-family: var(--dsh-font-code); }
+
+.md p { margin: 16px 0; }
+.md strong { font-weight: 600; }
+
+.md ul, .md ol { margin: 16px 0; padding-left: 18px; }
+.md li:not(:first-child) { margin-top: 6px; }
+.md li > ul, .md li > ol { margin-top: 4px; }
+.md li::marker { color: var(--dsh-label-secondary); line-height: 24px; }
+.md li > p { margin: 8px 0; }
+.md li > *:first-child { margin-top: 0; }
+.md li > *:last-child { margin-bottom: 0; }
+
+.md blockquote {
+  margin: 16px 0;
+  padding-left: 14px;
+  border-left: 2px solid var(--dsh-label-caption);
+  color: var(--dsh-label-secondary);
+}
+
+.md hr {
+  display: block;
+  border: none;
+  height: .5px;
+  margin: 32px 0;
+  background: var(--dsh-border-l2);
+}
+
+.md :not(pre) > code {
+  font-family: var(--dsh-font-code);
+  font-size: .875em;
+  padding: 1px 5px;
+  border-radius: var(--dsh-radius-xs);
+  background: var(--dsh-markdown-inline-code);
+  border: .5px solid var(--dsh-border-l1);
+  overflow-wrap: break-word;
+}
+
+.task-box {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 7px;
+  vertical-align: -1px;
+  border: 1.5px solid var(--dsh-label-caption);
+  border-radius: 3px;
+}
+
+.task-box.task-done {
+  background: var(--dsh-label-secondary);
+  border-color: var(--dsh-label-secondary);
+}
+
+/* 代码块：与 DSH 一致——radius-lg，顶部 banner 条，11px/19px */
+.code-block {
+  margin: 16px 0;
+  border-radius: var(--dsh-radius-lg);
+  background: var(--dsh-markdown-code-block);
+  color: var(--dsh-label-primary);
+  overflow: hidden;
+}
+
+.code-banner {
+  padding: 9px 14px;
+  background: var(--dsh-markdown-code-block-banner);
+  border-bottom: .5px solid var(--dsh-border-l1);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--dsh-label-tertiary);
+}
+
+.code-lang { font-family: var(--dsh-font-text); letter-spacing: .02em; }
+
+.code-block pre {
+  margin: 0;
+  padding: 16px;
+  overflow-x: auto;
+  font-family: var(--dsh-font-code);
+  font-size: 11px;
+  line-height: 19px;
+  tab-size: 2;
+}
+
+.code-block pre code {
+  font: inherit;
+  background: none;
+  padding: 0;
+  border: 0;
+  white-space: pre;
+}
+
+/* 表格：与 DSH 一致——无外框，仅行底细线 */
+.table-wrap { max-width: 100%; overflow-x: auto; margin: 16px 0; }
+.table-wrap table { border-collapse: collapse; width: 100%; min-width: max-content; }
+.table-wrap th {
+  text-align: start;
+  padding: 10px 16px;
+  font-size: 13px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--dsh-label-primary);
+  border-bottom: .5px solid var(--dsh-border-l3);
+  min-width: 100px;
+  max-width: min(30vw, 320px);
+}
+.table-wrap td {
+  padding: 10px 16px;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--dsh-label-secondary);
+  border-bottom: .5px solid var(--dsh-border-l2);
+  min-width: 100px;
+  max-width: min(30vw, 320px);
+}
+.table-wrap th:first-child, .table-wrap td:first-child { padding-left: 0; }
+.table-wrap td:last-child { padding-right: 0; }
+.table-wrap table code { font-size: 11px; }
+
+/* ---------- 语法高亮 ----------
+ * 取值来自 tokens.generated.ts 的 SYNTAX 表：DSH 同族色阶里小字对比度达标的值。
+ * 不复用 state-* 语义色——那组在浅色下做代码着色对比度不足（见该表注释）。 */
+.tok-comment { color: var(--dsh-code-comment); font-style: italic; }
+.tok-string { color: var(--dsh-code-string); }
+.tok-number { color: var(--dsh-code-number); }
+.tok-keyword { color: var(--dsh-code-keyword); font-weight: 500; }
+.tok-key { color: var(--dsh-code-string); }
+.tok-fn { color: var(--dsh-code-fn); }
+.tok-tag { color: var(--dsh-code-tag); }
+.tok-attr { color: var(--dsh-code-attr); }
+.tok-punct { color: var(--dsh-code-punct); }
+.tok-meta { color: var(--dsh-code-meta); }
+.tok-diff-add { color: var(--dsh-code-add); }
+.tok-diff-del { color: var(--dsh-code-del); }
+.tok-diff-hunk { color: var(--dsh-code-hunk); }
+.tok-diff-meta { color: var(--dsh-code-punct); }
+
+/* ---------- 页脚 ---------- */
+
+.doc-footer {
+  margin-top: 56px;
+  padding-top: 20px;
+  border-top: .5px solid var(--dsh-border-l2);
+  color: var(--dsh-label-tertiary);
+  font-size: 12px;
+  line-height: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.doc-footer p { margin: 0; }
+.doc-footer ul { margin: 0; padding-left: 18px; }
+.doc-footer code { font-family: var(--dsh-font-code); font-size: 11px; }
+
+/* ---------- 打印 ---------- */
+@media print {
+  .doc { max-width: none; padding: 0; }
+  details.process { break-inside: avoid; }
+  details.process > summary { cursor: default; }
+  .code-block pre { overflow: visible; white-space: pre-wrap; }
+}
+
+/* ---------- 窄屏 ---------- */
+@media (max-width: 640px) {
+  .doc { padding: 24px 16px 64px; }
+  .bubble { max-width: 92%; }
+  .md h1 { font-size: 19px; line-height: 28px; margin: 24px 0 12px; }
+  .md h2 { font-size: 18px; line-height: 26px; margin: 24px 0 12px; }
+  .md h3 { font-size: 16px; line-height: 24px; margin: 24px 0 12px; }
+  .table-wrap th, .table-wrap td { max-width: 60vw; }
+}
+</style>
+</head>
+<body>
+<div class="doc">
+<header class="doc-header">
+<h1 class="doc-title">示例：排查订单服务超时</h1>
+<div class="doc-meta">
+<span class="chip">2 轮</span>
+<span class="chip">6 条消息</span>
+<span class="chip">3 次工具调用</span>
+<span class="chip">导出于 2026-12-01 14:32 (Asia/Shanghai)</span>
+<span class="chip">粒度：过程</span>
+<span class="chip"><span class="badge">已脱敏 1 处</span></span>
+</div>
+</header>
+<main>
+<article class="msg" data-role="user">
+<div class="files"><div class="file-card"><span class="file-type">YAML</span><span class="file-body"><span class="file-name">config.yaml</span><span class="file-meta">YAML 4.0 KB</span></span></div></div>
+<div class="bubble">订单服务从昨天开始间歇性超时，帮我看下。配置在 config.yaml 里，key 是 [REDACTED]。</div>
+</article>
+<article class="msg" data-role="assistant">
+<details class="turn" open>
+<summary class="turn-head"><span class="turn-meta">已完成，用时 9分51秒</span></summary>
+<div class="turn-body">
+<details class="process" data-kind="reasoning">
+<summary><span class="sum-text">思考过程</span></summary>
+<div class="process-body">
+<div class="md"><p>先确认时间范围。超时是&quot;昨天开始&quot;，可能是发版或配置变更。<br>然后要看两件事：连接池配置，以及下游依赖的响应时间。</p></div>
+</div>
+</details>
+<div class="md"><p>我先读一下配置文件。</p></div>
+<details class="process" data-kind="tool" data-tool="read">
+<summary><span class="sum-name">read</span><span class="sum-dot"></span><span class="sum-text">/srv/order/config.yaml</span></summary>
+<div class="process-body">
+<dl class="kv"><dt>file_path</dt><dd>/srv/order/config.yaml</dd></dl>
+<pre class="out"># order service config（共 12 行 / 184 字符）</pre>
+<div class="trunc-note">内容已按所选粒度截断</div>
+</div>
+</details>
+<details class="process" data-kind="tool" data-tool="bash">
+<summary><span class="sum-name">bash</span><span class="sum-dot"></span><span class="sum-text">查看连接池实时指标</span></summary>
+<div class="process-body">
+<dl class="kv"><dt>command</dt><dd>curl -s localhost:9090/metrics | grep -E &quot;pool_(active|idle)&quot; | head -20</dd><dt>description</dt><dd>查看连接池实时指标</dd></dl>
+<pre class="out"># HELP pool_active Active connections（共 9 行 / 198 字符）</pre>
+<div class="trunc-note">内容已按所选粒度截断</div>
+</div>
+</details>
+<details class="process" data-kind="reasoning">
+<summary><span class="sum-text">思考过程</span></summary>
+<div class="process-body">
+<div class="md"><p>指标很明确：pool_active 顶到 20（等于 maxTotal），pool_idle 为 0， wait_count 1847 且有 923 秒排队。<br>说明连接池被占满。再结合 retry.enabled=false，超时就直接失败。<br>需要看是谁在占用连接。</p></div>
+</div>
+</details>
+<div class="md"><p>指标已经很说明问题了：</p>
+<div class="table-wrap"><table><thead><tr><th>指标</th><th>值</th><th>含义</th></tr></thead><tbody><tr><td><code>pool_active</code></td><td>20</td><td>等于 <code>maxTotal</code>，池已满</td></tr><tr><td><code>pool_idle</code></td><td>0</td><td>没有可用连接</td></tr><tr><td><code>pool_wait_count</code></td><td>1847</td><td>有 1847 次请求在排队等连接</td></tr><tr><td><code>pool_wait_seconds_total</code></td><td>923.4</td><td>累计排队 923 秒</td></tr></tbody></table></div>
+<p>连接池被打满了。</p></div>
+</div>
+</details>
+</article>
+<article class="msg" data-role="user">
+<div class="bubble">那是谁在占着连接？再查一下有没有类似的公开案例。</div>
+</article>
+<article class="msg" data-role="assistant">
+<details class="turn" open>
+<summary class="turn-head"><span class="turn-meta">已完成，用时 10分0秒</span></summary>
+<div class="turn-body">
+<details class="process" data-kind="reasoning">
+<summary><span class="sum-text">思考过程</span></summary>
+<div class="process-body">
+<div class="md"><p>要定位占用者，得看慢查询或者没归还连接的代码路径。<br>另外用户问公开案例，可以做个深度研究。</p></div>
+</div>
+</details>
+<div class="md"><p>我去看下慢调用链路，同时检索一下公开资料。</p></div>
+<details class="process" data-kind="tool" data-tool="bash">
+<summary><span class="sum-name">bash</span><span class="sum-dot"></span><span class="sum-text">查最近的慢调用</span></summary>
+<div class="process-body">
+<dl class="kv"><dt>command</dt><dd>curl -s &quot;localhost:9090/traces?service=order&amp;minDuration=1s&amp;limit=5&quot;</dd><dt>description</dt><dd>查最近的慢调用</dd></dl>
+<pre class="out">[（共 5 行 / 272 字符）</pre>
+<div class="trunc-note">内容已按所选粒度截断</div>
+</div>
+</details>
+<div class="md"><h3>占用者：下游 HTTP 调用</h3>
+<p>慢调用全部集中在 <code>order-http</code> 这个池上，且都指向 <code>/inventory/stock</code>：</p>
+<div class="table-wrap"><table><thead><tr><th>traceId</th><th>操作</th><th>耗时</th></tr></thead><tbody><tr><td>a1b2c3</td><td>GET /inventory/stock</td><td>5820ms</td></tr><tr><td>d4e5f6</td><td>POST /payment/charge</td><td>5410ms</td></tr><tr><td>g7h8i9</td><td>GET /inventory/stock</td><td>5203ms</td></tr></tbody></table></div>
+<p><code>readTimeoutMs: 60000</code> 配得太宽 —— 一个卡住的下游调用能占住连接 60 秒。<br>并发一上来，20 个连接很快被吃光，后面的请求只能排队。</p>
+<h3>建议</h3>
+<ol><li><code>readTimeoutMs</code> 从 60000 降到 3000</li><li><code>retry.enabled</code> 打开，配合短超时做快速重试</li><li><code>maxTotal</code> 提到 50，并给 <code>/inventory/stock</code> 单独设池</li></ol>
+<blockquote><p>第 1 条收益最大：即使下游卡死，单个连接最多占 3 秒，而不是 60 秒。</p></blockquote></div>
+</div>
+</details>
+</article>
+</main>
+<footer class="doc-footer">
+<p>由 <code>dsh-share-html</code> v0.2.1 从 DSH 会话导出（单一自包含文件，离线可用，不含脚本、不加载任何外部资源）。</p>
+<p>已按 best-effort 规则脱敏（API Key、令牌、私钥、邮箱、内网 IP、绝对路径）。自动脱敏可能漏判，分享前仍建议通读。</p>
+<p>统计：2 轮 / 6 条消息 / 3 次工具调用。</p>
+</footer>
+</div>
+</body>
+</html>

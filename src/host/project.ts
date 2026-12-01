@@ -61,10 +61,14 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
   /** 块的归属消息：callId → assistant message，便于结果落到正确消息上 */
   const callOwner = new Map<string, Message>()
 
-  const openTurn = (user: Message | null): Turn => {
+  /** 每一轮的开始时间（epoch ms），用于算 turn/end 时的耗时。 */
+  const turnStartedAt = new Map<number, number>()
+
+  const openTurn = (user: Message | null, at?: number): Turn => {
     const turn: Turn = { index: turns.length + 1, user, assistants: [] }
     turns.push(turn)
     current = turn
+    if (at !== undefined) turnStartedAt.set(turn.index, at)
     return turn
   }
 
@@ -125,7 +129,7 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
         }
         const user = projectUserMessage(msg, at, dropped)
         if (!user) break
-        openTurn(user)
+        openTurn(user, at)
         clearStepSlots()
         break
       }
@@ -181,7 +185,25 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
       }
 
       // ---- 轮次与步骤边界（只影响归并） -----------------------------------
+      case 'turn/start': {
+        // 有些轮次不是由真人输入开启的：定时任务（source.kind = schedule）、
+        // 自动续跑等由 turn/start 起头，没有 kind === 'user' 的 user/message。
+        // 不在这里记下起点，这些轮就永远算不出耗时。
+        if (!current) openTurn(null, at)
+        else if (at !== undefined && !turnStartedAt.has(current.index)) turnStartedAt.set(current.index, at)
+        break
+      }
       case 'turn/end': {
+        // 收尾状态与耗时落在这一轮的 Turn 上，供「已完成，用时 9分52秒」使用。
+        if (current) {
+          const reason = asRecord(data.reason)
+          const kind = asString(reason?.kind)
+          if (kind) current.status = kind
+          const startedAt = turnStartedAt.get(current.index)
+          if (startedAt !== undefined && at !== undefined && at >= startedAt) {
+            current.durationMs = at - startedAt
+          }
+        }
         current = null
         clearStepSlots()
         break

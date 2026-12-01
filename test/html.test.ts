@@ -7,7 +7,7 @@ import { project } from '../src/host/project.ts'
 import { applySharePolicy, shareOptions } from '../src/host/policy.ts'
 import { redact } from '../src/host/redact.ts'
 import { exportSession } from '../src/host/index.ts'
-import { formatBytes, formatTime, renderHtml, shareFilename, slugify } from '../src/host/html.ts'
+import { formatBytes, formatDuration, formatTime, renderHtml, shareFilename, slugify } from '../src/host/html.ts'
 import { TOKENS } from '../src/host/tokens.generated.ts'
 import { sampleEvents, twoTurnEvents, T0 } from './fixtures.ts'
 
@@ -347,11 +347,11 @@ function eventsWithModel(steps: number) {
   return events
 }
 
-test('模型名渲染在消息头部，不在正文末尾', () => {
+test('模型名渲染在轮次头里，不在正文末尾', () => {
   const { html } = exportSession({ events: eventsWithModel(1), preset: 'full', exportedAt: NOW })
-  const head = html.indexOf('<header class="msg-head"><span class="msg-model">deepseek-v4.1-flash</span></header>')
-  const body = html.indexOf('<p>问题</p>') >= 0 ? html.indexOf('问题') : html.indexOf('第 1 步')
-  assert.ok(head > 0, '头部应渲染模型名')
+  const head = html.indexOf('<span class="msg-model">deepseek-v4.1-flash</span>')
+  const body = html.indexOf('第 1 步')
+  assert.ok(head > 0, '轮次头应渲染模型名')
   assert.ok(head < body, '模型名必须在正文之前')
   // 旧实现会在 article 末尾追加一个 div，这里确认它没了
   assert.equal(html.match(/<div class="msg-model">/), null, '正文末尾不应再有模型署名')
@@ -365,10 +365,63 @@ test('一轮多个 step 只署名一次', () => {
   }
 })
 
-test('modelMeta 关闭时连头部都不渲染，不留空行', () => {
+test('modelMeta 关闭时轮次头里不出现模型名', () => {
   for (const preset of ['conversation', 'process'] as const) {
     const { html } = exportSession({ events: eventsWithModel(1), preset, exportedAt: NOW })
-    assert.equal(html.match(/class="msg-head"/), null, `${preset} 档不应有消息头`)
     assert.equal(html.match(/deepseek-v4\.1-flash/), null, `${preset} 档不应出现模型名`)
   }
+})
+
+// ---------------------------------------------------------------------------
+// 轮次头：已完成 + 用时（对齐 DSH 原会话）
+// ---------------------------------------------------------------------------
+
+/** 造一轮带 turn/end 的事件。 */
+function eventsWithTurnEnd(durationMs: number, reason = 'completed') {
+  return [
+    { type: 'user/message', seq: 1, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '问题' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 2, time: T0 + 100, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '回答' }] } } },
+    { type: 'turn/end', seq: 3, time: T0 + durationMs, data: { turn: 1, reason: { kind: reason } } },
+  ]
+}
+
+test('轮次头显示「已完成，用时 X分Y秒」', () => {
+  // 9 分 52 秒 = 592000ms
+  const { html } = exportSession({ events: eventsWithTurnEnd(592_000), preset: 'conversation', exportedAt: NOW })
+  assert.match(html, /已完成/)
+  assert.match(html, /用时 9分52秒/)
+})
+
+test('轮次头是可折叠的 details，且默认展开', () => {
+  const { html } = exportSession({ events: eventsWithTurnEnd(592_000), preset: 'conversation', exportedAt: NOW })
+  assert.match(html, /<details class="turn" open>/, '轮次应为 details 且默认展开')
+  assert.match(html, /<summary class="turn-head">/, '头部应为 summary，才能点击折叠')
+})
+
+test('没有 turn/end 时不显示耗时，也不留空头', () => {
+  const events = [
+    { type: 'user/message', seq: 1, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '问题' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 2, time: T0 + 100, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '回答' }] } } },
+  ]
+  const { html } = exportSession({ events, preset: 'conversation', exportedAt: NOW })
+  // 只看 <main> 里的真实内容：CSS 注释里也写着「用时」，不能拿整份文件做匹配
+  const body = html.slice(html.indexOf('<main'), html.indexOf('</main>'))
+  assert.equal(body.match(/用时/), null, '不该凭空造一个耗时')
+  assert.equal(body.match(/class="turn-head"/), null, '没有可显示的头就不该渲染轮次头')
+})
+
+test('非 completed 的状态如实显示', () => {
+  const { html } = exportSession({ events: eventsWithTurnEnd(1000, 'aborted'), preset: 'conversation', exportedAt: NOW })
+  assert.match(html, /已中止/)
+})
+
+test('formatDuration 的边界', () => {
+  assert.equal(formatDuration(0), '不足1秒')
+  assert.equal(formatDuration(999), '不足1秒')
+  assert.equal(formatDuration(1000), '1秒')
+  assert.equal(formatDuration(59_000), '59秒')
+  assert.equal(formatDuration(60_000), '1分0秒')
+  assert.equal(formatDuration(592_000), '9分52秒')
+  assert.equal(formatDuration(3_600_000), '1小时0分0秒')
+  assert.equal(formatDuration(3_661_000), '1小时1分1秒')
 })
