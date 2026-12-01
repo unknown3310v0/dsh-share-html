@@ -316,7 +316,8 @@ test('M6 conversation 档在长会话里明显更小', () => {
   }
   const conv = exportSession({ events, preset: 'conversation', exportedAt: NOW }).html
   const full = exportSession({ events, preset: 'full', exportedAt: NOW }).html
-  assert.ok(conv.length * 3 < full.length, 'conversation 应显著小于 full')
+  // 比值随结构微调会浮动（工具组壳也占字节），断言"显著更小"而不是钉死 3 倍
+  assert.ok(conv.length * 2 < full.length, `conversation(${conv.length}) 应显著小于 full(${full.length})`)
 })
 
 test('两轮样例在产物里按顺序出现', () => {
@@ -458,22 +459,39 @@ function eventsWithSteps(steps: number) {
   return events
 }
 
-test('中间步骤收进「过程」折叠块，最终回答在折叠之外', () => {
+test('助手回复永不被折叠，工具调用各自可折叠', () => {
   const { html } = exportSession({ events: eventsWithSteps(3), preset: 'process', exportedAt: NOW })
   const body = html.slice(html.indexOf('<main'), html.indexOf('</main>'))
 
-  // 过程块存在，且步数正确
-  assert.match(body, /data-kind="steps"/, '应有过程折叠块')
-  assert.match(body, /过程（3 步）/, '步数应等于中间消息条数')
+  // 正文必须直接可见：不能出现在「收起状态」的 details 里。
+  // 轮次头是 <details class="turn" open>，包着正文是对的；工具组才是收起的。
+  for (const text of ['中间第1步', '中间第2步', '中间第3步', '这是最终回答']) {
+    const at = body.indexOf(text)
+    assert.ok(at > 0, `应包含「${text}」`)
+    const before = body.slice(0, at)
+    // 未闭合的 details 里，是否有一个不带 open 的（= 收起的）
+    const stack: string[] = []
+    for (const m of before.matchAll(/<details([^>]*)>|<\/details>/g)) {
+      if (m[0] === '</details>') stack.pop()
+      else stack.push(m[1]!.includes('open') ? 'open' : 'closed')
+    }
+    assert.equal(stack.includes('closed'), false, `「${text}」被折进了收起的 details 里`)
+  }
 
-  // 最终回答不能出现在过程块内部
-  const stepsStart = body.indexOf('<details class="process" data-kind="steps">')
-  const stepsEnd = body.indexOf('</details>', stepsStart)
-  assert.ok(stepsStart > 0 && stepsEnd > stepsStart, '过程块应完整闭合')
-  const inside = body.slice(stepsStart, stepsEnd)
-  assert.ok(inside.includes('中间第1步'), '中间步骤应在过程块里')
-  assert.equal(inside.includes('这是最终回答'), false, '最终回答不应被折进过程块')
-  assert.ok(body.slice(stepsEnd).includes('这是最终回答'), '最终回答应在过程块之后直接可见')
+  // 工具聚合成「调用 N 次工具」。这里每个步骤只有一次调用、
+  // 且步骤之间夹着正文，所以是三个独立的组而不是一个「调用 3 次」——
+  // 聚合只发生在同一段连续的工具调用上。
+  const labels = [...body.matchAll(/调用 (\d+) 次工具/g)].map((m) => m[1])
+  assert.deepEqual(labels, ['1', '1', '1'], '每次调用各成一组')
+  assert.equal((body.match(/<details class="tool-group"/g) ?? []).length, 3)
+})
+
+test('工具组默认收起，正文默认可见', () => {
+  const { html } = exportSession({ events: eventsWithSteps(2), preset: 'process', exportedAt: NOW })
+  // 工具组不带 open：默认收起
+  assert.match(html, /<details class="tool-group" data-kind="tool-group">/, '工具组默认应收起')
+  // 轮次头带 open：默认展开，读者一进来就看到内容
+  assert.match(html, /<details class="turn" open>/, '轮次头默认应展开')
 })
 
 test('一轮只有一条消息时不额外套过程块', () => {

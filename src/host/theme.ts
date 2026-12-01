@@ -342,12 +342,69 @@ details.turn > summary.turn-head:focus-visible {
 .turn-body { margin: 2px 0 0; }
 .turn-body > *:first-child { margin-top: 0; }
 
-/* ---------- 过程块内的扁平内容 ---------- */
-/* 已经在「过程」折叠里了，就不再套第二层 <details>：
-   否则读一行输出要点三次（轮次 → 过程 → 工具）。 */
+/* ---------- 工具调用组（调用 N 次工具） ---------- */
+
+/* 与 .process 同一套折叠手感，但标题是宿主那种"调用 2 次工具"的说法。 */
+details.tool-group {
+  margin: 6px 0;
+  border-radius: var(--dsh-radius-sm);
+}
+
+details.tool-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 2px 0;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsh-label-tertiary);
+}
+
+details.tool-group > summary::-webkit-details-marker { display: none; }
+
+details.tool-group > summary::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--dsh-duration-fast) var(--dsh-ease-in-out);
+}
+
+details.tool-group[open] > summary::after { transform: rotate(45deg); }
+
+details.tool-group > summary:focus-visible {
+  outline: 1.5px solid var(--dsh-link);
+  outline-offset: 2px;
+  border-radius: var(--dsh-radius-sm);
+}
+
+@media (hover: hover) {
+  details.tool-group > summary:hover { color: var(--dsh-label-secondary); }
+}
+
+.tool-group .sum-names {
+  color: var(--dsh-label-caption);
+  font-family: var(--dsh-font-code);
+  font-size: 11px;
+}
+
+.tool-group-body {
+  margin: 2px 0 4px 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--dsh-border-l2);
+}
+
+/* ---------- 工具调用的扁平内容 ---------- */
+/* 已经在「调用 N 次工具」里了，就不再套第二层 <details>：
+   否则读一行输出要点两次（轮次 → 工具组 → 工具）。 */
 .flat-block {
   margin: 6px 0;
-  padding-left: 22px;
 }
 
 .flat-head {

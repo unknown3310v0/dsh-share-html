@@ -77,7 +77,7 @@
 <head>
 <meta charset=&quot;utf-8&quot;>
 <meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;>
-<meta name=&quot;generator&quot; content=&quot;dsh-share-html 0.3.1&quot;>
+<meta name=&quot;generator&quot; content=&quot;dsh-share-html 0.4.0&quot;>
 <meta name=&quot;dsh-share-theme&quot; content=&quot;0.2.2-rc.5&quot;>
 <meta name=&quot;dsh-share-warnings&quot; content=&quot;none&quot;>
 <meta name=&quot;dsh-share-preset&quot; content=&quot;conversation&quot;>
@@ -602,12 +602,69 @@ details.turn > summary.turn-head:focus-visible {
 .turn-body { margin: 2px 0 0; }
 .turn-body > *:first-child { margin-top: 0; }
 
-/* ---------- 过程块内的扁平内容 ---------- */
-/* 已经在「过程」折叠里了，就不再套第二层 <details>：
-   否则读一行输出要点三次（轮次 → 过程 → 工具）。 */
+/* ---------- 工具调用组（调用 N 次工具） ---------- */
+
+/* 与 .process 同一套折叠手感，但标题是宿主那种&quot;调用 2 次工具&quot;的说法。 */
+details.tool-group {
+  margin: 6px 0;
+  border-radius: var(--dsh-radius-sm);
+}
+
+details.tool-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 2px 0;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsh-label-tertiary);
+}
+
+details.tool-group > summary::-webkit-details-marker { display: none; }
+
+details.tool-group > summary::after {
+  content: &quot;&quot;;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--dsh-duration-fast) var(--dsh-ease-in-out);
+}
+
+details.tool-group[open] > summary::after { transform: rotate(45deg); }
+
+details.tool-group > summary:focus-visible {
+  outline: 1.5px solid var(--dsh-link);
+  outline-offset: 2px;
+  border-radius: var(--dsh-radius-sm);
+}
+
+@media (hover: hover) {
+  details.tool-group > summary:hover { color: var(--dsh-label-secondary); }
+}
+
+.tool-group .sum-names {
+  color: var(--dsh-label-caption);
+  font-family: var(--dsh-font-code);
+  font-size: 11px;
+}
+
+.tool-group-body {
+  margin: 2px 0 4px 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--dsh-border-l2);
+}
+
+/* ---------- 工具调用的扁平内容 ---------- */
+/* 已经在「调用 N 次工具」里了，就不再套第二层 <details>：
+   否则读一行输出要点两次（轮次 → 工具组 → 工具）。 */
 .flat-block {
   margin: 6px 0;
-  padding-left: 22px;
 }
 
 .flat-head {
@@ -960,7 +1017,7 @@ pre.out {
 <div class=&quot;doc-meta&quot;>
 <span class=&quot;chip&quot;>2 轮</span>
 <span class=&quot;chip&quot;>6 条消息</span>
-<span class=&quot;chip&quot;>导出于 2026-12-01 15:05 (Asia/Shanghai)</span>
+<span class=&quot;chip&quot;>导出于 2026-12-01 15:29 (Asia/Shanghai)</span>
 <span class=&quot;chip&quot;>粒度：对话</span>
 <span class=&quot;chip&quot;><span class=&quot;badge&quot;>已脱敏 1 处</span></span>
 </div>
@@ -973,12 +1030,7 @@ pre.out {
 <details class=&quot;turn&quot; open>
 <summary class=&quot;turn-head&quot;><span class=&quot;turn-meta&quot;>已完成，用时 9分51秒</span></summary>
 <div class=&quot;turn-body&quot;>
-<details class=&quot;process&quot; data-kind=&quot;steps&quot;>
-<summary><span class=&quot;sum-text&quot;>过程（1 步）</span></summary>
-<div class=&quot;process-body&quot;>
 <div class=&quot;md&quot;><p>我先读一下配置文件。</p></div>
-</div>
-</details>
 <div class=&quot;md&quot;><p>指标已经很说明问题了：</p>
 <div class=&quot;table-wrap&quot;><table><thead><tr><th>指标</th><th>值</th><th>含义</th></tr></thead><tbody><tr><td><code>pool_active</code></td><td>20</td><td>等于 <code>maxTotal</code>，池已满</td></tr><tr><td><code>pool_idle</code></td><td>0</td><td>没有可用连接</td></tr><tr><td><code>pool_wait_count</code></td><td>1847</td><td>有 1847 次请求在排队等连接</td></tr><tr><td><code>pool_wait_seconds_total</code></td><td>923.4</td><td>累计排队 923 秒</td></tr></tbody></table></div>
 <p>连接池被打满了。</p></div>
@@ -992,12 +1044,7 @@ pre.out {
 <details class=&quot;turn&quot; open>
 <summary class=&quot;turn-head&quot;><span class=&quot;turn-meta&quot;>已完成，用时 10分0秒</span></summary>
 <div class=&quot;turn-body&quot;>
-<details class=&quot;process&quot; data-kind=&quot;steps&quot;>
-<summary><span class=&quot;sum-text&quot;>过程（1 步）</span></summary>
-<div class=&quot;process-body&quot;>
 <div class=&quot;md&quot;><p>我去看下慢调用链路，同时检索一下公开资料。</p></div>
-</div>
-</details>
 <div class=&quot;md&quot;><h3>占用者：下游 HTTP 调用</h3>
 <p>慢调用全部集中在 <code>order-http</code> 这个池上，且都指向 <code>/inventory/stock</code>：</p>
 <div class=&quot;table-wrap&quot;><table><thead><tr><th>traceId</th><th>操作</th><th>耗时</th></tr></thead><tbody><tr><td>a1b2c3</td><td>GET /inventory/stock</td><td>5820ms</td></tr><tr><td>d4e5f6</td><td>POST /payment/charge</td><td>5410ms</td></tr><tr><td>g7h8i9</td><td>GET /inventory/stock</td><td>5203ms</td></tr></tbody></table></div>
@@ -1010,7 +1057,7 @@ pre.out {
 </article>
 </main>
 <footer class=&quot;doc-footer&quot;>
-<p>由 <code>dsh-share-html</code> v0.3.1 从 DSH 会话导出（单一自包含文件，离线可用，不含脚本、不加载任何外部资源）。</p>
+<p>由 <code>dsh-share-html</code> v0.4.0 从 DSH 会话导出（单一自包含文件，离线可用，不含脚本、不加载任何外部资源）。</p>
 <p>已按 best-effort 规则脱敏（API Key、令牌、私钥、邮箱、内网 IP、绝对路径）。自动脱敏可能漏判，分享前仍建议通读。</p>
 <p>统计：2 轮 / 6 条消息 / 0 次工具调用。</p>
 </footer>
@@ -1026,7 +1073,7 @@ pre.out {
 <head>
 <meta charset=&quot;utf-8&quot;>
 <meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;>
-<meta name=&quot;generator&quot; content=&quot;dsh-share-html 0.3.1&quot;>
+<meta name=&quot;generator&quot; content=&quot;dsh-share-html 0.4.0&quot;>
 <meta name=&quot;dsh-share-theme&quot; content=&quot;0.2.2-rc.5&quot;>
 <meta name=&quot;dsh-share-warnings&quot; content=&quot;none&quot;>
 <meta name=&quot;dsh-share-preset&quot; content=&quot;process&quot;>
@@ -1551,12 +1598,69 @@ details.turn > summary.turn-head:focus-visible {
 .turn-body { margin: 2px 0 0; }
 .turn-body > *:first-child { margin-top: 0; }
 
-/* ---------- 过程块内的扁平内容 ---------- */
-/* 已经在「过程」折叠里了，就不再套第二层 <details>：
-   否则读一行输出要点三次（轮次 → 过程 → 工具）。 */
+/* ---------- 工具调用组（调用 N 次工具） ---------- */
+
+/* 与 .process 同一套折叠手感，但标题是宿主那种&quot;调用 2 次工具&quot;的说法。 */
+details.tool-group {
+  margin: 6px 0;
+  border-radius: var(--dsh-radius-sm);
+}
+
+details.tool-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 2px 0;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsh-label-tertiary);
+}
+
+details.tool-group > summary::-webkit-details-marker { display: none; }
+
+details.tool-group > summary::after {
+  content: &quot;&quot;;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--dsh-duration-fast) var(--dsh-ease-in-out);
+}
+
+details.tool-group[open] > summary::after { transform: rotate(45deg); }
+
+details.tool-group > summary:focus-visible {
+  outline: 1.5px solid var(--dsh-link);
+  outline-offset: 2px;
+  border-radius: var(--dsh-radius-sm);
+}
+
+@media (hover: hover) {
+  details.tool-group > summary:hover { color: var(--dsh-label-secondary); }
+}
+
+.tool-group .sum-names {
+  color: var(--dsh-label-caption);
+  font-family: var(--dsh-font-code);
+  font-size: 11px;
+}
+
+.tool-group-body {
+  margin: 2px 0 4px 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--dsh-border-l2);
+}
+
+/* ---------- 工具调用的扁平内容 ---------- */
+/* 已经在「调用 N 次工具」里了，就不再套第二层 <details>：
+   否则读一行输出要点两次（轮次 → 工具组 → 工具）。 */
 .flat-block {
   margin: 6px 0;
-  padding-left: 22px;
 }
 
 .flat-head {
@@ -1910,7 +2014,7 @@ pre.out {
 <span class=&quot;chip&quot;>2 轮</span>
 <span class=&quot;chip&quot;>6 条消息</span>
 <span class=&quot;chip&quot;>3 次工具调用</span>
-<span class=&quot;chip&quot;>导出于 2026-12-01 15:05 (Asia/Shanghai)</span>
+<span class=&quot;chip&quot;>导出于 2026-12-01 15:29 (Asia/Shanghai)</span>
 <span class=&quot;chip&quot;>粒度：过程</span>
 <span class=&quot;chip&quot;><span class=&quot;badge&quot;>已脱敏 1 处</span></span>
 </div>
@@ -1924,16 +2028,16 @@ pre.out {
 <details class=&quot;turn&quot; open>
 <summary class=&quot;turn-head&quot;><span class=&quot;turn-meta&quot;>已完成，用时 9分51秒</span></summary>
 <div class=&quot;turn-body&quot;>
-<details class=&quot;process&quot; data-kind=&quot;steps&quot;>
-<summary><span class=&quot;sum-text&quot;>过程（1 步）</span></summary>
-<div class=&quot;process-body&quot;>
-<details class=&quot;process&quot; data-kind=&quot;reasoning&quot; open>
+<details class=&quot;process&quot; data-kind=&quot;reasoning&quot;>
 <summary><span class=&quot;sum-text&quot;>思考过程</span></summary>
 <div class=&quot;process-body&quot;>
 <div class=&quot;md&quot;><p>先确认时间范围。超时是&amp;quot;昨天开始&amp;quot;，可能是发版或配置变更。<br>然后要看两件事：连接池配置，以及下游依赖的响应时间。</p></div>
 </div>
 </details>
 <div class=&quot;md&quot;><p>我先读一下配置文件。</p></div>
+<details class=&quot;tool-group&quot; data-kind=&quot;tool-group&quot;>
+<summary><span class=&quot;sum-text&quot;>调用 2 次工具</span><span class=&quot;sum-names&quot;>read, bash</span></summary>
+<div class=&quot;tool-group-body&quot;>
 <div class=&quot;flat-block&quot; data-kind=&quot;tool&quot; data-tool=&quot;read&quot;>
 <div class=&quot;flat-head&quot;><span class=&quot;sum-name&quot;>read</span><span class=&quot;sum-dot&quot;></span><span class=&quot;sum-text&quot;>/srv/order/config.yaml</span></div>
 <div class=&quot;flat-body&quot;>
@@ -1971,16 +2075,16 @@ pre.out {
 <details class=&quot;turn&quot; open>
 <summary class=&quot;turn-head&quot;><span class=&quot;turn-meta&quot;>已完成，用时 10分0秒</span></summary>
 <div class=&quot;turn-body&quot;>
-<details class=&quot;process&quot; data-kind=&quot;steps&quot;>
-<summary><span class=&quot;sum-text&quot;>过程（1 步）</span></summary>
-<div class=&quot;process-body&quot;>
-<details class=&quot;process&quot; data-kind=&quot;reasoning&quot; open>
+<details class=&quot;process&quot; data-kind=&quot;reasoning&quot;>
 <summary><span class=&quot;sum-text&quot;>思考过程</span></summary>
 <div class=&quot;process-body&quot;>
 <div class=&quot;md&quot;><p>要定位占用者，得看慢查询或者没归还连接的代码路径。<br>另外用户问公开案例，可以做个深度研究。</p></div>
 </div>
 </details>
 <div class=&quot;md&quot;><p>我去看下慢调用链路，同时检索一下公开资料。</p></div>
+<details class=&quot;tool-group&quot; data-kind=&quot;tool-group&quot;>
+<summary><span class=&quot;sum-text&quot;>调用 1 次工具</span><span class=&quot;sum-names&quot;>bash</span></summary>
+<div class=&quot;tool-group-body&quot;>
 <div class=&quot;flat-block&quot; data-kind=&quot;tool&quot; data-tool=&quot;bash&quot;>
 <div class=&quot;flat-head&quot;><span class=&quot;sum-name&quot;>bash</span><span class=&quot;sum-dot&quot;></span><span class=&quot;sum-text&quot;>查最近的慢调用</span></div>
 <div class=&quot;flat-body&quot;>
@@ -2003,7 +2107,7 @@ pre.out {
 </article>
 </main>
 <footer class=&quot;doc-footer&quot;>
-<p>由 <code>dsh-share-html</code> v0.3.1 从 DSH 会话导出（单一自包含文件，离线可用，不含脚本、不加载任何外部资源）。</p>
+<p>由 <code>dsh-share-html</code> v0.4.0 从 DSH 会话导出（单一自包含文件，离线可用，不含脚本、不加载任何外部资源）。</p>
 <p>已按 best-effort 规则脱敏（API Key、令牌、私钥、邮箱、内网 IP、绝对路径）。自动脱敏可能漏判，分享前仍建议通读。</p>
 <p>统计：2 轮 / 6 条消息 / 3 次工具调用。</p>
 </footer>
@@ -2019,7 +2123,7 @@ pre.out {
 <head>
 <meta charset=&quot;utf-8&quot;>
 <meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;>
-<meta name=&quot;generator&quot; content=&quot;dsh-share-html 0.3.1&quot;>
+<meta name=&quot;generator&quot; content=&quot;dsh-share-html 0.4.0&quot;>
 <meta name=&quot;dsh-share-theme&quot; content=&quot;0.2.2-rc.5&quot;>
 <meta name=&quot;dsh-share-warnings&quot; content=&quot;none&quot;>
 <meta name=&quot;dsh-share-preset&quot; content=&quot;full&quot;>
@@ -2544,12 +2648,69 @@ details.turn > summary.turn-head:focus-visible {
 .turn-body { margin: 2px 0 0; }
 .turn-body > *:first-child { margin-top: 0; }
 
-/* ---------- 过程块内的扁平内容 ---------- */
-/* 已经在「过程」折叠里了，就不再套第二层 <details>：
-   否则读一行输出要点三次（轮次 → 过程 → 工具）。 */
+/* ---------- 工具调用组（调用 N 次工具） ---------- */
+
+/* 与 .process 同一套折叠手感，但标题是宿主那种&quot;调用 2 次工具&quot;的说法。 */
+details.tool-group {
+  margin: 6px 0;
+  border-radius: var(--dsh-radius-sm);
+}
+
+details.tool-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 2px 0;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsh-label-tertiary);
+}
+
+details.tool-group > summary::-webkit-details-marker { display: none; }
+
+details.tool-group > summary::after {
+  content: &quot;&quot;;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--dsh-duration-fast) var(--dsh-ease-in-out);
+}
+
+details.tool-group[open] > summary::after { transform: rotate(45deg); }
+
+details.tool-group > summary:focus-visible {
+  outline: 1.5px solid var(--dsh-link);
+  outline-offset: 2px;
+  border-radius: var(--dsh-radius-sm);
+}
+
+@media (hover: hover) {
+  details.tool-group > summary:hover { color: var(--dsh-label-secondary); }
+}
+
+.tool-group .sum-names {
+  color: var(--dsh-label-caption);
+  font-family: var(--dsh-font-code);
+  font-size: 11px;
+}
+
+.tool-group-body {
+  margin: 2px 0 4px 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--dsh-border-l2);
+}
+
+/* ---------- 工具调用的扁平内容 ---------- */
+/* 已经在「调用 N 次工具」里了，就不再套第二层 <details>：
+   否则读一行输出要点两次（轮次 → 工具组 → 工具）。 */
 .flat-block {
   margin: 6px 0;
-  padding-left: 22px;
 }
 
 .flat-head {
@@ -2903,7 +3064,7 @@ pre.out {
 <span class=&quot;chip&quot;>2 轮</span>
 <span class=&quot;chip&quot;>6 条消息</span>
 <span class=&quot;chip&quot;>3 次工具调用</span>
-<span class=&quot;chip&quot;>导出于 2026-12-01 15:05 (Asia/Shanghai)</span>
+<span class=&quot;chip&quot;>导出于 2026-12-01 15:29 (Asia/Shanghai)</span>
 <span class=&quot;chip&quot;>粒度：完整</span>
 <span class=&quot;chip&quot;><span class=&quot;badge&quot;>已脱敏 2 处</span></span>
 </div>
@@ -2917,16 +3078,16 @@ pre.out {
 <details class=&quot;turn&quot; open>
 <summary class=&quot;turn-head&quot;><span class=&quot;turn-meta&quot;>已完成，用时 9分51秒</span><span class=&quot;msg-model&quot;>deepseek-v4.1-flash</span></summary>
 <div class=&quot;turn-body&quot;>
-<details class=&quot;process&quot; data-kind=&quot;steps&quot;>
-<summary><span class=&quot;sum-text&quot;>过程（1 步）</span></summary>
-<div class=&quot;process-body&quot;>
-<details class=&quot;process&quot; data-kind=&quot;reasoning&quot; open>
+<details class=&quot;process&quot; data-kind=&quot;reasoning&quot;>
 <summary><span class=&quot;sum-text&quot;>思考过程</span></summary>
 <div class=&quot;process-body&quot;>
 <div class=&quot;md&quot;><p>先确认时间范围。超时是&amp;quot;昨天开始&amp;quot;，可能是发版或配置变更。<br>然后要看两件事：连接池配置，以及下游依赖的响应时间。</p></div>
 </div>
 </details>
 <div class=&quot;md&quot;><p>我先读一下配置文件。</p></div>
+<details class=&quot;tool-group&quot; data-kind=&quot;tool-group&quot;>
+<summary><span class=&quot;sum-text&quot;>调用 2 次工具</span><span class=&quot;sum-names&quot;>read, bash</span></summary>
+<div class=&quot;tool-group-body&quot;>
 <div class=&quot;flat-block&quot; data-kind=&quot;tool&quot; data-tool=&quot;read&quot;>
 <div class=&quot;flat-head&quot;><span class=&quot;sum-name&quot;>read</span><span class=&quot;sum-dot&quot;></span><span class=&quot;sum-text&quot;>/srv/order/config.yaml</span></div>
 <div class=&quot;flat-body&quot;>
@@ -2981,16 +3142,16 @@ pool_wait_seconds_total 923.4
 <details class=&quot;turn&quot; open>
 <summary class=&quot;turn-head&quot;><span class=&quot;turn-meta&quot;>已完成，用时 10分0秒</span><span class=&quot;msg-model&quot;>deepseek-v4.1-flash</span></summary>
 <div class=&quot;turn-body&quot;>
-<details class=&quot;process&quot; data-kind=&quot;steps&quot;>
-<summary><span class=&quot;sum-text&quot;>过程（1 步）</span></summary>
-<div class=&quot;process-body&quot;>
-<details class=&quot;process&quot; data-kind=&quot;reasoning&quot; open>
+<details class=&quot;process&quot; data-kind=&quot;reasoning&quot;>
 <summary><span class=&quot;sum-text&quot;>思考过程</span></summary>
 <div class=&quot;process-body&quot;>
 <div class=&quot;md&quot;><p>要定位占用者，得看慢查询或者没归还连接的代码路径。<br>另外用户问公开案例，可以做个深度研究。</p></div>
 </div>
 </details>
 <div class=&quot;md&quot;><p>我去看下慢调用链路，同时检索一下公开资料。</p></div>
+<details class=&quot;tool-group&quot; data-kind=&quot;tool-group&quot;>
+<summary><span class=&quot;sum-text&quot;>调用 1 次工具</span><span class=&quot;sum-names&quot;>bash</span></summary>
+<div class=&quot;tool-group-body&quot;>
 <div class=&quot;flat-block&quot; data-kind=&quot;tool&quot; data-tool=&quot;bash&quot;>
 <div class=&quot;flat-head&quot;><span class=&quot;sum-name&quot;>bash</span><span class=&quot;sum-dot&quot;></span><span class=&quot;sum-text&quot;>查最近的慢调用</span></div>
 <div class=&quot;flat-body&quot;>
@@ -3016,7 +3177,7 @@ pool_wait_seconds_total 923.4
 </article>
 </main>
 <footer class=&quot;doc-footer&quot;>
-<p>由 <code>dsh-share-html</code> v0.3.1 从 DSH 会话导出（单一自包含文件，离线可用，不含脚本、不加载任何外部资源）。</p>
+<p>由 <code>dsh-share-html</code> v0.4.0 从 DSH 会话导出（单一自包含文件，离线可用，不含脚本、不加载任何外部资源）。</p>
 <p>已按 best-effort 规则脱敏（API Key、令牌、私钥、邮箱、内网 IP、绝对路径）。自动脱敏可能漏判，分享前仍建议通读。</p>
 <p>统计：2 轮 / 6 条消息 / 3 次工具调用。</p>
 </footer>

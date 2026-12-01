@@ -63,27 +63,24 @@ export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderRe
       stats.messages += 1
       body.push(renderUserMessage(turn.user))
     }
-    const assistantBlocks: string[] = []
-    /** 中间步骤（除最后一条消息外的全部内容），渲染后收进一个「过程」折叠块。 */
-    const stepBlocks: string[] = []
+    // 每轮的助手输出。结构对齐 DSH 的 Verbose 模式：
+    //   轮次头（已完成，用时 X）→ 展开后是【全部消息内容】
+    //   每条消息里的正文直接可见；工具调用各自折叠成「调用 N 次工具」
+    //
+    // 关键：**助手回复永远不被折叠**。DSH 的文档写得很明确——
+    // 不同 display mode 折叠的是过程，不能连回复一起藏起来。
+    const turnBlocks: string[] = []
     // 这一轮用到的模型：一轮可能跨多个 step，模型通常相同，去重后列在消息头部。
     const turnModels: string[] = []
-    // 只有最后一条 assistant 消息是「最终回答」，其余都是中间步骤
-    // （每一步夹一段说明 + 工具调用）。不分开的话，一轮几十步的会话会平铺出
-    // 几十段正文，「已完成，用时」底下看起来像把别的轮次也吞进来了。
-    const lastIndex = turn.assistants.length - 1
-    for (const [i, msg] of turn.assistants.entries()) {
+    for (const msg of turn.assistants) {
       stats.messages += 1
       stats.toolCalls += msg.blocks.filter((b) => b.kind === 'tool').length
       if (msg.model && !turnModels.includes(msg.model)) turnModels.push(msg.model)
-      const rendered = renderAssistantMessage(msg, i !== lastIndex)
-      if (!rendered) continue
-      if (i === lastIndex) assistantBlocks.push(rendered)
-      else if (rendered.trim()) stepBlocks.push(rendered)
+      const rendered = renderAssistantMessage(msg)
+      if (rendered.trim()) turnBlocks.push(rendered)
     }
-    // 一轮的助手输出收成一个 article，避免每 step 一个容器把间距撑散
-    if (assistantBlocks.length || stepBlocks.length) {
-      body.push(renderTurnArticle(turn, stepBlocks, assistantBlocks, turnModels))
+    if (turnBlocks.length) {
+      body.push(renderTurnArticle(turn, turnBlocks, turnModels))
     }
   }
 
@@ -222,32 +219,21 @@ function renderUserMessage(msg: Message): string {
 }
 
 /**
- * 一轮的助手输出。
+ * 一轮的助手输出，结构对齐 DSH 的 Verbose 模式。
  *
- * 结构对齐 DSH 原会话：一个可折叠的轮次头「已完成，用时 9分52秒」，
- * 展开后是过程与最终回答；收起时只留头部。
+ *   <details class="turn" open>       ← 轮次头可折叠，但…
+ *     <summary>已完成，用时 9分52秒</summary>
+ *     <div class="turn-body">         ← …只折叠这里面的东西
+ *       ……每条消息的正文（永远可见）
+ *       <details>调用 2 次工具</details>   ← 工具各自折叠
+ *     </div>
+ *   </details>
  *
- * 折叠与否是读者的事：`<details>` 带 `open` 表示默认展开。
- * 这里默认展开——导出的是一份要读的记录，不是要点的车轮；
- * 想让它默认收起，删掉 `open` 即可（CSS 与脚本都不用动）。
+ * 注意这里的取舍：DSH 在 Compact/Standard 下「折叠过程但保留回复」，
+ * 而导出物是给人读的存档，所以默认展开（等价于 Verbose）。
+ * 即使读者把轮次头收起来，也仍然是他主动选择的，不是我们藏了回复。
  */
-/**
- * 一轮的助手输出。
- *
- * 分三层，对齐 DSH 原会话的样子：
- *   1. `<summary>` 轮次头 ——「已完成，用时 9分52秒」
- *   2. 「过程」折叠块 —— 中间每一步的说明与工具调用，默认收起
- *   3. 最终回答 —— 直接可见，不进任何折叠
- *
- * 关键点是第 2 层：中间步骤必须收起来。否则一轮几十步的会话会把几十段正文
- * 平铺在轮次头下面，读起来像是把后面几轮也折叠进了这一轮。
- */
-function renderTurnArticle(
-  turn: Turn,
-  stepBlocks: string[],
-  answerBlocks: string[],
-  models: string[],
-): string {
+function renderTurnArticle(turn: Turn, blocks: string[], models: string[]): string {
   const status = statusLabel(turn.status)
   const duration = turn.durationMs !== undefined ? formatDuration(turn.durationMs) : ''
   const metaParts = [status, duration ? `用时 ${duration}` : ''].filter(Boolean)
@@ -258,17 +244,7 @@ function renderTurnArticle(
     ? `<span class="msg-model">${models.map(esc).join(' · ')}</span>`
     : ''
 
-  // 中间步骤合成一个折叠块；只有一步时没必要多套一层
-  const processHtml = stepBlocks.length
-    ? renderDetails({
-        kind: 'steps',
-        summary: `过程（${stepBlocks.length} 步）`,
-        body: stepBlocks.join('\n'),
-        open: false,
-      })
-    : ''
-
-  const inner = [processHtml, ...answerBlocks].filter(Boolean).join('\n')
+  const inner = blocks.join('\n')
 
   // 没有状态也没有模型名时，整个头部不渲染，避免留一条空行
   if (!metaHtml && !modelHtml) {
@@ -284,23 +260,54 @@ ${inner}
 </article>`
 }
 
-function renderAssistantMessage(msg: Message, flat = false): string {
+function renderAssistantMessage(msg: Message): string {
   const parts: string[] = []
-  for (const block of msg.blocks) {
-    parts.push(renderBlock(block, flat))
+  // 连续的工具调用聚合成一个「调用 N 次工具」折叠项，与 DSH 一致：
+  // 否则一步里两次 bash 就是两个折叠条，读起来像流水账。
+  let pendingTools: ToolCallBlock[] = []
+  const flushTools = (): void => {
+    if (!pendingTools.length) return
+    parts.push(renderToolGroup(pendingTools))
+    pendingTools = []
   }
+
+  for (const block of msg.blocks) {
+    if (block.kind === 'tool') {
+      pendingTools.push(block)
+      continue
+    }
+    flushTools()
+    parts.push(renderBlock(block))
+  }
+  flushTools()
+
   // 模型名不在这里渲染：它属于「这一轮」的元信息，由调用方放到 article 头部，
   // 否则一轮多个 step 会在正文末尾重复出现好几次。
   return parts.filter(Boolean).join('\n')
 }
 
 /**
- * 渲染一个块。
+ * 一组连续工具调用的折叠块。
  *
- * `flat` 用于「已经在外层折叠块里」的内容：此时不再套内层 <details>，
- * 否则会出现 轮次 → 过程 → 工具 三层折叠，读者要点三次才看到一行输出。
+ * 标题用「调用 N 次工具」——这是读者判断"要不要展开看细节"的那句话；
+ * 展开后每个调用各自一行标题 + 参数/结果，仍是独立可读的。
  */
-function renderBlock(block: Block, flat = false): string {
+function renderToolGroup(tools: ToolCallBlock[]): string {
+  const n = tools.length
+  const failed = tools.filter((t) => t.status === 'error').length
+  const label = n === 1 ? '调用 1 次工具' : `调用 ${n} 次工具`
+  const names = [...new Set(tools.map((t) => t.name))].join(', ')
+  const failBadge = failed ? `<span class="sum-state" data-status="error">${failed} 个失败</span>` : ''
+  const body = tools.map((t) => renderTool(t, true)).join('\n')
+  return `<details class="tool-group" data-kind="tool-group">
+<summary><span class="sum-text">${esc(label)}</span><span class="sum-names">${esc(names)}</span>${failBadge}</summary>
+<div class="tool-group-body">
+${body}
+</div>
+</details>`
+}
+
+function renderBlock(block: Block): string {
   switch (block.kind) {
     case 'text':
       return `<div class="md">${renderMarkdown(block.md)}</div>`
@@ -309,10 +316,9 @@ function renderBlock(block: Block, flat = false): string {
         kind: 'reasoning',
         summary: '思考过程',
         body: `<div class="md">${renderMarkdown(block.text)}</div>`,
-        open: flat,
       })
     case 'tool':
-      return renderTool(block, flat)
+      return renderTool(block)
     case 'retrieval':
       return renderRetrieval(block)
     case 'research':
@@ -355,7 +361,7 @@ function statusDot(status: string | undefined): string {
   return ''
 }
 
-function renderTool(block: ToolCallBlock, flat = false): string {
+function renderTool(block: ToolCallBlock): string {
   const summaryText = toolSummary(block)
   const body: string[] = []
 
@@ -384,21 +390,14 @@ function renderTool(block: ToolCallBlock, flat = false): string {
   const stateText = block.status === 'error' ? '失败' : block.status === 'pending' ? '未完成' : ''
   const head = `<span class="sum-name">${esc(block.name)}</span><span class="sum-dot"></span><span class="sum-text">${esc(summaryText)}</span>${stateText ? `<span class="sum-state" data-status="${esc(block.status)}">${esc(stateText)}</span>` : ''}`
 
-  // flat：外层已经是「过程」折叠块，这里不再套一层，直接摊开
-  if (flat) {
-    return `<div class="flat-block" data-kind="tool" data-tool="${esc(block.name)}">
+  // 工具始终渲染成扁平块：外层「调用 N 次工具」已经是一层折叠，
+  // 这里再套 <details> 就会变成点两次才看到一行输出。
+  return `<div class="flat-block" data-kind="tool" data-tool="${esc(block.name)}">
 <div class="flat-head">${head}</div>
 <div class="flat-body">
 ${body.join('\n')}
 </div>
 </div>`
-  }
-  return `<details class="process" data-kind="tool" data-tool="${esc(block.name)}">
-<summary>${head}</summary>
-<div class="process-body">
-${body.join('\n')}
-</div>
-</details>`
 }
 
 /** 工具调用的一行摘要：优先用参数里最有信息量的那个字段。 */
