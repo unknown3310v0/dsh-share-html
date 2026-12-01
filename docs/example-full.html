@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="generator" content="dsh-share-html 0.2.1">
+<meta name="generator" content="dsh-share-html 0.3.1">
 <meta name="dsh-share-theme" content="0.2.2-rc.5">
 <meta name="dsh-share-warnings" content="none">
 <meta name="dsh-share-preset" content="full">
@@ -528,6 +528,36 @@ details.turn > summary.turn-head:focus-visible {
 .turn-body { margin: 2px 0 0; }
 .turn-body > *:first-child { margin-top: 0; }
 
+/* ---------- 过程块内的扁平内容 ---------- */
+/* 已经在「过程」折叠里了，就不再套第二层 <details>：
+   否则读一行输出要点三次（轮次 → 过程 → 工具）。 */
+.flat-block {
+  margin: 6px 0;
+  padding-left: 22px;
+}
+
+.flat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsh-label-tertiary);
+}
+
+.flat-head .sum-name {
+  color: var(--dsh-label-secondary);
+  font-family: var(--dsh-font-code);
+}
+
+.flat-body {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.flat-body > *:first-child { margin-top: 0; }
+.flat-body > *:last-child { margin-bottom: 0; }
+
 @media (hover: hover) {
   details.process > summary:hover { color: var(--dsh-label-secondary); }
 }
@@ -857,7 +887,7 @@ pre.out {
 <span class="chip">2 轮</span>
 <span class="chip">6 条消息</span>
 <span class="chip">3 次工具调用</span>
-<span class="chip">导出于 2026-12-01 14:32 (Asia/Shanghai)</span>
+<span class="chip">导出于 2026-12-01 15:05 (Asia/Shanghai)</span>
 <span class="chip">粒度：完整</span>
 <span class="chip"><span class="badge">已脱敏 2 处</span></span>
 </div>
@@ -871,16 +901,19 @@ pre.out {
 <details class="turn" open>
 <summary class="turn-head"><span class="turn-meta">已完成，用时 9分51秒</span><span class="msg-model">deepseek-v4.1-flash</span></summary>
 <div class="turn-body">
-<details class="process" data-kind="reasoning">
+<details class="process" data-kind="steps">
+<summary><span class="sum-text">过程（1 步）</span></summary>
+<div class="process-body">
+<details class="process" data-kind="reasoning" open>
 <summary><span class="sum-text">思考过程</span></summary>
 <div class="process-body">
 <div class="md"><p>先确认时间范围。超时是&quot;昨天开始&quot;，可能是发版或配置变更。<br>然后要看两件事：连接池配置，以及下游依赖的响应时间。</p></div>
 </div>
 </details>
 <div class="md"><p>我先读一下配置文件。</p></div>
-<details class="process" data-kind="tool" data-tool="read">
-<summary><span class="sum-name">read</span><span class="sum-dot"></span><span class="sum-text">/srv/order/config.yaml</span></summary>
-<div class="process-body">
+<div class="flat-block" data-kind="tool" data-tool="read">
+<div class="flat-head"><span class="sum-name">read</span><span class="sum-dot"></span><span class="sum-text">/srv/order/config.yaml</span></div>
+<div class="flat-body">
 <dl class="kv"><dt>file_path</dt><dd>/srv/order/config.yaml</dd></dl>
 <pre class="out"># order service config
 apiKey: [REDACTED]
@@ -895,10 +928,10 @@ retry:
   enabled: false
 </pre>
 </div>
-</details>
-<details class="process" data-kind="tool" data-tool="bash">
-<summary><span class="sum-name">bash</span><span class="sum-dot"></span><span class="sum-text">查看连接池实时指标</span></summary>
-<div class="process-body">
+</div>
+<div class="flat-block" data-kind="tool" data-tool="bash">
+<div class="flat-head"><span class="sum-name">bash</span><span class="sum-dot"></span><span class="sum-text">查看连接池实时指标</span></div>
+<div class="flat-body">
 <dl class="kv"><dt>command</dt><dd>curl -s localhost:9090/metrics | grep -E &quot;pool_(active|idle)&quot; | head -20</dd><dt>description</dt><dd>查看连接池实时指标</dd></dl>
 <pre class="out"># HELP pool_active Active connections
 # TYPE pool_active gauge
@@ -909,6 +942,8 @@ pool_idle 0
 pool_wait_count 1847
 pool_wait_seconds_total 923.4
 </pre>
+</div>
+</div>
 </div>
 </details>
 <details class="process" data-kind="reasoning">
@@ -930,22 +965,27 @@ pool_wait_seconds_total 923.4
 <details class="turn" open>
 <summary class="turn-head"><span class="turn-meta">已完成，用时 10分0秒</span><span class="msg-model">deepseek-v4.1-flash</span></summary>
 <div class="turn-body">
-<details class="process" data-kind="reasoning">
+<details class="process" data-kind="steps">
+<summary><span class="sum-text">过程（1 步）</span></summary>
+<div class="process-body">
+<details class="process" data-kind="reasoning" open>
 <summary><span class="sum-text">思考过程</span></summary>
 <div class="process-body">
 <div class="md"><p>要定位占用者，得看慢查询或者没归还连接的代码路径。<br>另外用户问公开案例，可以做个深度研究。</p></div>
 </div>
 </details>
 <div class="md"><p>我去看下慢调用链路，同时检索一下公开资料。</p></div>
-<details class="process" data-kind="tool" data-tool="bash">
-<summary><span class="sum-name">bash</span><span class="sum-dot"></span><span class="sum-text">查最近的慢调用</span></summary>
-<div class="process-body">
+<div class="flat-block" data-kind="tool" data-tool="bash">
+<div class="flat-head"><span class="sum-name">bash</span><span class="sum-dot"></span><span class="sum-text">查最近的慢调用</span></div>
+<div class="flat-body">
 <dl class="kv"><dt>command</dt><dd>curl -s &quot;localhost:9090/traces?service=order&amp;minDuration=1s&amp;limit=5&quot;</dd><dt>description</dt><dd>查最近的慢调用</dd></dl>
 <pre class="out">[
   {&quot;traceId&quot;:&quot;a1b2c3&quot;,&quot;op&quot;:&quot;GET /inventory/stock&quot;,&quot;durationMs&quot;:5820,&quot;pool&quot;:&quot;order-http&quot;},
   {&quot;traceId&quot;:&quot;d4e5f6&quot;,&quot;op&quot;:&quot;POST /payment/charge&quot;,&quot;durationMs&quot;:5410,&quot;pool&quot;:&quot;order-http&quot;},
   {&quot;traceId&quot;:&quot;g7h8i9&quot;,&quot;op&quot;:&quot;GET /inventory/stock&quot;,&quot;durationMs&quot;:5203,&quot;pool&quot;:&quot;order-http&quot;}
 ]</pre>
+</div>
+</div>
 </div>
 </details>
 <div class="md"><h3>占用者：下游 HTTP 调用</h3>
@@ -960,7 +1000,7 @@ pool_wait_seconds_total 923.4
 </article>
 </main>
 <footer class="doc-footer">
-<p>由 <code>dsh-share-html</code> v0.2.1 从 DSH 会话导出（单一自包含文件，离线可用，不含脚本、不加载任何外部资源）。</p>
+<p>由 <code>dsh-share-html</code> v0.3.1 从 DSH 会话导出（单一自包含文件，离线可用，不含脚本、不加载任何外部资源）。</p>
 <p>已按 best-effort 规则脱敏（API Key、令牌、私钥、邮箱、内网 IP、绝对路径）。自动脱敏可能漏判，分享前仍建议通读。</p>
 <p>统计：2 轮 / 6 条消息 / 3 次工具调用。</p>
 </footer>

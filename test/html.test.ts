@@ -425,3 +425,91 @@ test('formatDuration 的边界', () => {
   assert.equal(formatDuration(3_600_000), '1小时0分0秒')
   assert.equal(formatDuration(3_661_000), '1小时1分1秒')
 })
+
+// ---------------------------------------------------------------------------
+// 一轮之内的层次：过程收进折叠，最终回答直接可见
+// ---------------------------------------------------------------------------
+
+/** 造一轮含多步（每步一段说明 + 一个工具调用）再加一条最终回答。 */
+function eventsWithSteps(steps: number) {
+  const events: any[] = [
+    { type: 'user/message', seq: 1, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '问题' }], source: { kind: 'user' } } },
+  ]
+  let seq = 2
+  for (let i = 0; i < steps; i++) {
+    events.push({
+      type: 'assistant/message', seq: seq++, time: T0 + 10 * (i + 1),
+      data: { turn: 1, step: i + 1, message: { role: 'assistant', content: [{ type: 'text', text: `中间第${i + 1}步` }] } },
+    })
+    events.push({
+      type: 'tool/call', seq: seq++, time: T0 + 10 * (i + 1) + 1,
+      data: { turn: 1, step: i + 1, callId: `c${i}`, name: 'bash', arguments: '{"command":"ls"}' },
+    })
+    events.push({
+      type: 'tool/result', seq: seq++, time: T0 + 10 * (i + 1) + 2,
+      data: { turn: 1, step: i + 1, message: { role: 'tool', source: { kind: 'tool', callId: `c${i}` }, toolCallId: `c${i}`, content: [{ type: 'text', text: `输出${i}` }] } },
+    })
+  }
+  events.push({
+    type: 'assistant/message', seq: seq++, time: T0 + 9999,
+    data: { turn: 1, step: steps + 1, message: { role: 'assistant', content: [{ type: 'text', text: '这是最终回答' }] } },
+  })
+  events.push({ type: 'turn/end', seq: seq++, time: T0 + 10000, data: { turn: 1, reason: { kind: 'completed' } } })
+  return events
+}
+
+test('中间步骤收进「过程」折叠块，最终回答在折叠之外', () => {
+  const { html } = exportSession({ events: eventsWithSteps(3), preset: 'process', exportedAt: NOW })
+  const body = html.slice(html.indexOf('<main'), html.indexOf('</main>'))
+
+  // 过程块存在，且步数正确
+  assert.match(body, /data-kind="steps"/, '应有过程折叠块')
+  assert.match(body, /过程（3 步）/, '步数应等于中间消息条数')
+
+  // 最终回答不能出现在过程块内部
+  const stepsStart = body.indexOf('<details class="process" data-kind="steps">')
+  const stepsEnd = body.indexOf('</details>', stepsStart)
+  assert.ok(stepsStart > 0 && stepsEnd > stepsStart, '过程块应完整闭合')
+  const inside = body.slice(stepsStart, stepsEnd)
+  assert.ok(inside.includes('中间第1步'), '中间步骤应在过程块里')
+  assert.equal(inside.includes('这是最终回答'), false, '最终回答不应被折进过程块')
+  assert.ok(body.slice(stepsEnd).includes('这是最终回答'), '最终回答应在过程块之后直接可见')
+})
+
+test('一轮只有一条消息时不额外套过程块', () => {
+  const events = [
+    { type: 'user/message', seq: 1, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '问题' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 2, time: T0 + 10, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '唯一回答' }] } } },
+    { type: 'turn/end', seq: 3, time: T0 + 1000, data: { turn: 1, reason: { kind: 'completed' } } },
+  ]
+  const { html } = exportSession({ events, preset: 'process', exportedAt: NOW })
+  assert.equal(html.match(/data-kind="steps"/), null, '单条消息不该有过程块')
+  assert.ok(html.includes('唯一回答'), '回答应可见')
+})
+
+test('多轮之间不互相折叠：每轮各自一个 turn', () => {
+  const T = T0
+  const events = [
+    { type: 'user/message', seq: 1, time: T, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '第一问' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 2, time: T + 10, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '中间1' }] } } },
+    { type: 'assistant/message', seq: 3, time: T + 20, data: { turn: 1, step: 2, message: { role: 'assistant', content: [{ type: 'text', text: '第一答' }] } } },
+    { type: 'turn/end', seq: 4, time: T + 1000, data: { turn: 1, reason: { kind: 'completed' } } },
+    { type: 'user/message', seq: 5, time: T + 2000, data: { role: 'user', id: 'u2', content: [{ type: 'text', text: '第二问' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 6, time: T + 2010, data: { turn: 2, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '第二答' }] } } },
+    { type: 'turn/end', seq: 7, time: T + 3000, data: { turn: 2, reason: { kind: 'completed' } } },
+  ]
+  const { html } = exportSession({ events, preset: 'conversation', exportedAt: NOW })
+  const body = html.slice(html.indexOf('<main'), html.indexOf('</main>'))
+
+  // 两轮各有一个 turn 折叠
+  assert.equal((body.match(/<details class="turn" open>/g) ?? []).length, 2, '两轮应各有自己的 turn')
+
+  // 关键：第一个 turn 里不能出现第二轮的内容。
+  // 用 </article> 切，不能用 </details>：其中还有过程块自己的 details。
+  const firstStart = body.indexOf('<details class="turn" open>')
+  const firstEnd = body.indexOf('</article>', firstStart)
+  const firstTurn = body.slice(firstStart, firstEnd)
+  assert.ok(firstTurn.includes('第一答'), '第一轮应含自己的回答')
+  assert.equal(firstTurn.includes('第二问'), false, '第一轮不该吞掉第二轮的提问')
+  assert.equal(firstTurn.includes('第二答'), false, '第一轮不该吞掉第二轮的回答')
+})

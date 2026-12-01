@@ -342,6 +342,36 @@ details.turn > summary.turn-head:focus-visible {
 .turn-body { margin: 2px 0 0; }
 .turn-body > *:first-child { margin-top: 0; }
 
+/* ---------- 过程块内的扁平内容 ---------- */
+/* 已经在「过程」折叠里了，就不再套第二层 <details>：
+   否则读一行输出要点三次（轮次 → 过程 → 工具）。 */
+.flat-block {
+  margin: 6px 0;
+  padding-left: 22px;
+}
+
+.flat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsh-label-tertiary);
+}
+
+.flat-head .sum-name {
+  color: var(--dsh-label-secondary);
+  font-family: var(--dsh-font-code);
+}
+
+.flat-body {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.flat-body > *:first-child { margin-top: 0; }
+.flat-body > *:last-child { margin-bottom: 0; }
+
 @media (hover: hover) {
   details.process > summary:hover { color: var(--dsh-label-secondary); }
 }

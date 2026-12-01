@@ -64,17 +64,26 @@ export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderRe
       body.push(renderUserMessage(turn.user))
     }
     const assistantBlocks: string[] = []
+    /** 中间步骤（除最后一条消息外的全部内容），渲染后收进一个「过程」折叠块。 */
+    const stepBlocks: string[] = []
     // 这一轮用到的模型：一轮可能跨多个 step，模型通常相同，去重后列在消息头部。
     const turnModels: string[] = []
-    for (const msg of turn.assistants) {
+    // 只有最后一条 assistant 消息是「最终回答」，其余都是中间步骤
+    // （每一步夹一段说明 + 工具调用）。不分开的话，一轮几十步的会话会平铺出
+    // 几十段正文，「已完成，用时」底下看起来像把别的轮次也吞进来了。
+    const lastIndex = turn.assistants.length - 1
+    for (const [i, msg] of turn.assistants.entries()) {
       stats.messages += 1
       stats.toolCalls += msg.blocks.filter((b) => b.kind === 'tool').length
       if (msg.model && !turnModels.includes(msg.model)) turnModels.push(msg.model)
-      assistantBlocks.push(renderAssistantMessage(msg))
+      const rendered = renderAssistantMessage(msg, i !== lastIndex)
+      if (!rendered) continue
+      if (i === lastIndex) assistantBlocks.push(rendered)
+      else if (rendered.trim()) stepBlocks.push(rendered)
     }
     // 一轮的助手输出收成一个 article，避免每 step 一个容器把间距撑散
-    if (assistantBlocks.length) {
-      body.push(renderTurnArticle(turn, assistantBlocks, turnModels))
+    if (assistantBlocks.length || stepBlocks.length) {
+      body.push(renderTurnArticle(turn, stepBlocks, assistantBlocks, turnModels))
     }
   }
 
@@ -222,7 +231,23 @@ function renderUserMessage(msg: Message): string {
  * 这里默认展开——导出的是一份要读的记录，不是要点的车轮；
  * 想让它默认收起，删掉 `open` 即可（CSS 与脚本都不用动）。
  */
-function renderTurnArticle(turn: Turn, blocks: string[], models: string[]): string {
+/**
+ * 一轮的助手输出。
+ *
+ * 分三层，对齐 DSH 原会话的样子：
+ *   1. `<summary>` 轮次头 ——「已完成，用时 9分52秒」
+ *   2. 「过程」折叠块 —— 中间每一步的说明与工具调用，默认收起
+ *   3. 最终回答 —— 直接可见，不进任何折叠
+ *
+ * 关键点是第 2 层：中间步骤必须收起来。否则一轮几十步的会话会把几十段正文
+ * 平铺在轮次头下面，读起来像是把后面几轮也折叠进了这一轮。
+ */
+function renderTurnArticle(
+  turn: Turn,
+  stepBlocks: string[],
+  answerBlocks: string[],
+  models: string[],
+): string {
   const status = statusLabel(turn.status)
   const duration = turn.durationMs !== undefined ? formatDuration(turn.durationMs) : ''
   const metaParts = [status, duration ? `用时 ${duration}` : ''].filter(Boolean)
@@ -233,34 +258,49 @@ function renderTurnArticle(turn: Turn, blocks: string[], models: string[]): stri
     ? `<span class="msg-model">${models.map(esc).join(' · ')}</span>`
     : ''
 
-  // 没有状态也没有模型名时，整个头部不渲染，避免留一条空行
-  const head = metaHtml || modelHtml
-    ? `<summary class="turn-head">${metaHtml}${modelHtml}</summary>\n`
+  // 中间步骤合成一个折叠块；只有一步时没必要多套一层
+  const processHtml = stepBlocks.length
+    ? renderDetails({
+        kind: 'steps',
+        summary: `过程（${stepBlocks.length} 步）`,
+        body: stepBlocks.join('\n'),
+        open: false,
+      })
     : ''
 
-  if (!head) {
-    return `<article class="msg" data-role="assistant">\n${blocks.join('\n')}\n</article>`
+  const inner = [processHtml, ...answerBlocks].filter(Boolean).join('\n')
+
+  // 没有状态也没有模型名时，整个头部不渲染，避免留一条空行
+  if (!metaHtml && !modelHtml) {
+    return `<article class="msg" data-role="assistant">\n${inner}\n</article>`
   }
   return `<article class="msg" data-role="assistant">
 <details class="turn" open>
-${head}<div class="turn-body">
-${blocks.join('\n')}
+<summary class="turn-head">${metaHtml}${modelHtml}</summary>
+<div class="turn-body">
+${inner}
 </div>
 </details>
 </article>`
 }
 
-function renderAssistantMessage(msg: Message): string {
+function renderAssistantMessage(msg: Message, flat = false): string {
   const parts: string[] = []
   for (const block of msg.blocks) {
-    parts.push(renderBlock(block))
+    parts.push(renderBlock(block, flat))
   }
   // 模型名不在这里渲染：它属于「这一轮」的元信息，由调用方放到 article 头部，
   // 否则一轮多个 step 会在正文末尾重复出现好几次。
   return parts.filter(Boolean).join('\n')
 }
 
-function renderBlock(block: Block): string {
+/**
+ * 渲染一个块。
+ *
+ * `flat` 用于「已经在外层折叠块里」的内容：此时不再套内层 <details>，
+ * 否则会出现 轮次 → 过程 → 工具 三层折叠，读者要点三次才看到一行输出。
+ */
+function renderBlock(block: Block, flat = false): string {
   switch (block.kind) {
     case 'text':
       return `<div class="md">${renderMarkdown(block.md)}</div>`
@@ -269,9 +309,10 @@ function renderBlock(block: Block): string {
         kind: 'reasoning',
         summary: '思考过程',
         body: `<div class="md">${renderMarkdown(block.text)}</div>`,
+        open: flat,
       })
     case 'tool':
-      return renderTool(block)
+      return renderTool(block, flat)
     case 'retrieval':
       return renderRetrieval(block)
     case 'research':
@@ -293,10 +334,13 @@ function renderDetails(input: {
   name?: string
   status?: string
   body: string
+  /** 默认收起；传 true 则展开（内联在 `<details>` 上，不需要脚本） */
+  open?: boolean
 }): string {
   const statusAttr = input.status ? ` data-status="${esc(input.status)}"` : ''
   const nameHtml = input.name ? `<span class="sum-name">${esc(input.name)}</span>` : ''
-  return `<details class="process" data-kind="${esc(input.kind)}">
+  const openAttr = input.open ? ' open' : ''
+  return `<details class="process" data-kind="${esc(input.kind)}"${openAttr}>
 <summary><span class="sum-text">${esc(input.summary)}</span>${nameHtml}${statusDot(input.status)}</summary>
 <div class="process-body">
 ${input.body}
@@ -311,7 +355,7 @@ function statusDot(status: string | undefined): string {
   return ''
 }
 
-function renderTool(block: ToolCallBlock): string {
+function renderTool(block: ToolCallBlock, flat = false): string {
   const summaryText = toolSummary(block)
   const body: string[] = []
 
@@ -338,8 +382,19 @@ function renderTool(block: ToolCallBlock): string {
   }
 
   const stateText = block.status === 'error' ? '失败' : block.status === 'pending' ? '未完成' : ''
+  const head = `<span class="sum-name">${esc(block.name)}</span><span class="sum-dot"></span><span class="sum-text">${esc(summaryText)}</span>${stateText ? `<span class="sum-state" data-status="${esc(block.status)}">${esc(stateText)}</span>` : ''}`
+
+  // flat：外层已经是「过程」折叠块，这里不再套一层，直接摊开
+  if (flat) {
+    return `<div class="flat-block" data-kind="tool" data-tool="${esc(block.name)}">
+<div class="flat-head">${head}</div>
+<div class="flat-body">
+${body.join('\n')}
+</div>
+</div>`
+  }
   return `<details class="process" data-kind="tool" data-tool="${esc(block.name)}">
-<summary><span class="sum-name">${esc(block.name)}</span><span class="sum-dot"></span><span class="sum-text">${esc(summaryText)}</span>${stateText ? `<span class="sum-state" data-status="${esc(block.status)}">${esc(stateText)}</span>` : ''}</summary>
+<summary>${head}</summary>
 <div class="process-body">
 ${body.join('\n')}
 </div>
