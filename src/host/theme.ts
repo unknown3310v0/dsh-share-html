@@ -185,14 +185,19 @@ main { display: flex; flex-direction: column; gap: 28px; }
   word-break: break-word;
 }
 
+/* 消息头部：模型名放左侧，与 DSH 原会话一致。
+   没有模型信息时整个 header 不渲染，不留空行。 */
+.msg-head {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  margin-bottom: 2px;
+}
+
 .msg-model {
-  margin-top: 6px;
   color: var(--dsh-label-tertiary);
   font-size: 12px;
   line-height: 18px;
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
   font-variant-numeric: tabular-nums;
 }
 

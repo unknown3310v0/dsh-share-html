@@ -327,3 +327,48 @@ test('两轮样例在产物里按顺序出现', () => {
   const i4 = html.indexOf('第二轮回答')
   assert.ok(i1 > 0 && i1 < i2 && i2 < i3 && i3 < i4, '消息顺序错乱')
 })
+
+// ---------------------------------------------------------------------------
+// 模型署名的位置（对齐 DSH 原会话：消息头部，不是正文末尾）
+// ---------------------------------------------------------------------------
+
+/** 造一段带模型信息的事件：request/context 决定 model。 */
+function eventsWithModel(steps: number) {
+  const events = [
+    { type: 'request/context', seq: 1, time: T0, data: { provider: 'deepseek', model: 'deepseek-v4.1-flash' } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '问题' }], source: { kind: 'user' } } },
+  ]
+  for (let i = 0; i < steps; i++) {
+    events.push({
+      type: 'assistant/message', seq: 3 + i, time: T0 + 10 * (i + 1),
+      data: { turn: 1, step: i + 1, message: { role: 'assistant', content: [{ type: 'text', text: `第 ${i + 1} 步` }] } },
+    })
+  }
+  return events
+}
+
+test('模型名渲染在消息头部，不在正文末尾', () => {
+  const { html } = exportSession({ events: eventsWithModel(1), preset: 'full', exportedAt: NOW })
+  const head = html.indexOf('<header class="msg-head"><span class="msg-model">deepseek-v4.1-flash</span></header>')
+  const body = html.indexOf('<p>问题</p>') >= 0 ? html.indexOf('问题') : html.indexOf('第 1 步')
+  assert.ok(head > 0, '头部应渲染模型名')
+  assert.ok(head < body, '模型名必须在正文之前')
+  // 旧实现会在 article 末尾追加一个 div，这里确认它没了
+  assert.equal(html.match(/<div class="msg-model">/), null, '正文末尾不应再有模型署名')
+})
+
+test('一轮多个 step 只署名一次', () => {
+  const { html } = exportSession({ events: eventsWithModel(4), preset: 'full', exportedAt: NOW })
+  assert.equal((html.match(/class="msg-model"/g) ?? []).length, 1, '多个 step 不应重复署名')
+  for (const s of ['第 1 步', '第 2 步', '第 3 步', '第 4 步']) {
+    assert.ok(html.includes(s), `缺第 ${s} 步`)
+  }
+})
+
+test('modelMeta 关闭时连头部都不渲染，不留空行', () => {
+  for (const preset of ['conversation', 'process'] as const) {
+    const { html } = exportSession({ events: eventsWithModel(1), preset, exportedAt: NOW })
+    assert.equal(html.match(/class="msg-head"/), null, `${preset} 档不应有消息头`)
+    assert.equal(html.match(/deepseek-v4\.1-flash/), null, `${preset} 档不应出现模型名`)
+  }
+})

@@ -64,14 +64,21 @@ export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderRe
       body.push(renderUserMessage(turn.user))
     }
     const assistantBlocks: string[] = []
+    // 这一轮用到的模型：一轮可能跨多个 step，模型通常相同，去重后列在消息头部。
+    const turnModels: string[] = []
     for (const msg of turn.assistants) {
       stats.messages += 1
       stats.toolCalls += msg.blocks.filter((b) => b.kind === 'tool').length
+      if (msg.model && !turnModels.includes(msg.model)) turnModels.push(msg.model)
       assistantBlocks.push(renderAssistantMessage(msg))
     }
     // 一轮的助手输出收成一个 article，避免每 step 一个容器把间距撑散
     if (assistantBlocks.length) {
-      body.push(`<article class="msg" data-role="assistant">\n${assistantBlocks.join('\n')}\n</article>`)
+      // 模型名放在消息头部左侧，与 DSH 原会话一致；不带它时头部整体省略
+      const head = turnModels.length
+        ? `<header class="msg-head"><span class="msg-model">${turnModels.map(esc).join(' · ')}</span></header>\n`
+        : ''
+      body.push(`<article class="msg" data-role="assistant">\n${head}${assistantBlocks.join('\n')}\n</article>`)
     }
   }
 
@@ -214,9 +221,8 @@ function renderAssistantMessage(msg: Message): string {
   for (const block of msg.blocks) {
     parts.push(renderBlock(block))
   }
-  if (msg.model) {
-    parts.push(`<div class="msg-model"><span>${esc(msg.model)}</span></div>`)
-  }
+  // 模型名不在这里渲染：它属于「这一轮」的元信息，由调用方放到 article 头部，
+  // 否则一轮多个 step 会在正文末尾重复出现好几次。
   return parts.filter(Boolean).join('\n')
 }
 
