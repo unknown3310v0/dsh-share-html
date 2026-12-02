@@ -2,7 +2,7 @@
 
 **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 会话导出插件** —— 把一次对话导出成**单个自包含 HTML 文件**，观感与原会话一致，双击即可离线打开。
 
-分享给别人、存档复盘、贴进 wiki，都不用再截图拼接。
+存档复盘、交付会话、贴进 wiki，都不用再截图拼接。
 
 ![导出的 HTML 效果](assets/screenshot-export.png)
 
@@ -16,7 +16,7 @@
 
 ## 安装
 
-> 给同事/领导的完整安装指引（含排错、与同类插件的对比）见 **[INSTALL.md](INSTALL.md)**。
+> 完整安装指引（含排错、与同类插件的对比）见 **[INSTALL.md](INSTALL.md)**。
 
 
 ```bash
