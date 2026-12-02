@@ -208,6 +208,11 @@ function pruneBlock(block: Block, include: ShareInclude, stats: PolicyStats): Bl
       // 模型里本来也没有字节，这里不做任何裁剪。
       return { kind: 'files', files: block.files }
 
+    case 'changes':
+      // 文件改动摘要属于「过程信息」，跟随工具调用开关：
+      // 「对话」档关掉工具调用时读者只关心聊了什么，不需要看改了哪些文件。
+      return include.toolCalls ? block : null
+
     case 'research':
       return include.deepResearch ? block : null
 

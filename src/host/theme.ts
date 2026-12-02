@@ -253,6 +253,82 @@ main { display: flex; flex-direction: column; gap: 28px; }
 
 .file-meta { color: var(--dsh-label-tertiary); font-size: 12px; line-height: 15px; }
 
+/* ---------- 本轮文件改动摘要（对应 DSH 的「已编辑 N 个文件」） ---------- */
+
+details.changes {
+  margin: 8px 0 2px;
+  border: .5px solid var(--dsh-border-l2);
+  border-radius: var(--dsh-radius-lg);
+  background: var(--dsh-input-major);
+  overflow: hidden;
+}
+
+details.changes > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 14px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--dsh-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+details.changes > summary::-webkit-details-marker { display: none; }
+
+/* 用旋转的三角替代默认箭头，保持零脚本、纯 CSS */
+details.changes > summary::before {
+  content: "";
+  flex: none;
+  width: 0;
+  height: 0;
+  border-left: 5px solid var(--dsh-label-tertiary);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform .15s ease;
+}
+
+details.changes[open] > summary::before { transform: rotate(90deg); }
+
+.chg-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.chg-added { color: var(--dsh-state-success-primary); font-variant-numeric: tabular-nums; }
+.chg-deleted { color: var(--dsh-state-error-primary); font-variant-numeric: tabular-nums; }
+
+details.changes > summary .chg-added,
+details.changes > summary .chg-deleted { flex: none; font-size: 12px; }
+
+.chg-body { border-top: .5px solid var(--dsh-border-l2); padding: 6px 0; }
+
+.chg-list { margin: 0; padding: 0; list-style: none; }
+
+.chg-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 3px 14px;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.chg-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsh-label-secondary);
+  font-family: var(--dsh-font-code);
+}
+
+.chg-stat { flex: none; display: inline-flex; gap: 8px; font-variant-numeric: tabular-nums; }
+
+.chg-note { color: var(--dsh-label-tertiary); }
+
+.chg-more { color: var(--dsh-label-tertiary); font-style: italic; }
+
 /* ---------- 折叠块（思考 / 工具 / 检索 / 深研） ---------- */
 
 details.process {

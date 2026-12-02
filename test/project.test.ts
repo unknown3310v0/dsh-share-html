@@ -134,6 +134,74 @@ test('M2 图片附件计入 attachmentBytes 且不内嵌', () => {
   assert.ok(!JSON.stringify(model).includes('BASE64DATA'))
 })
 
+// 真实 DSH 会话里 name/bytes 嵌在 `attachment` 里，不在 part 顶层。
+// 旧代码只读 p.name，把所有用户上传文件都判成「无文件名」而静默丢弃卡片。
+test('M2 用户文件附件用真实嵌套结构也能出卡片', () => {
+  const events = [
+    {
+      type: 'user/message', seq: 1, time: T0,
+      data: {
+        role: 'user', id: 'u1',
+        content: [
+          { type: 'text', text: '看下这份文档' },
+          {
+            type: 'file',
+            attachment: {
+              attachmentId: 'att-abc123',
+              name: '/home/alice/季度复盘.xlsx',
+              bytes: 48192,
+            },
+          },
+        ],
+        source: { kind: 'user' },
+      },
+    },
+  ]
+  const model = project(events, {})
+  const files = [...iterBlocks(model)].find((b) => b.kind === 'files')
+  assert.ok(files?.kind === 'files', '必须产生 files 块，而不是被静默丢弃')
+  assert.equal(files.files.length, 1)
+  const f = files.files[0]
+  assert.equal(f?.name, '/home/alice/季度复盘.xlsx')
+  assert.equal(f?.bytes, 48192)
+  assert.equal(f?.type, 'XLSX')
+  // 硬约束：agentId / attachmentId 等内部引用不出现在产物里无妨，但字节一定不能有
+  assert.ok(!JSON.stringify(model).includes('BASE64'))
+})
+
+test('M2 图片附件用真实嵌套结构也能出卡片', () => {
+  const events = [
+    {
+      type: 'user/message', seq: 1, time: T0,
+      data: {
+        role: 'user', id: 'u1',
+        content: [
+          {
+            type: 'image',
+            attachment: {
+              attachmentId: 'att-img1',
+              mediaType: 'image/png',
+              bytes: 204800,
+              width: 1280,
+              height: 720,
+              name: '设计稿.png',
+            },
+          },
+        ],
+        source: { kind: 'user' },
+      },
+    },
+  ]
+  const model = project(events, {})
+  const files = [...iterBlocks(model)].find((b) => b.kind === 'files')
+  assert.ok(files?.kind === 'files')
+  assert.equal(files.files.length, 1)
+  assert.equal(files.files[0]?.name, '设计稿.png')
+  assert.equal(files.files[0]?.type, 'IMG')
+  assert.equal(files.files[0]?.bytes, 204800)
+  assert.equal(model.dropped.attachmentBytes, 1)
+})
+
 test('M2 轮次切分：user → 下一 user', () => {
   const model = project(twoTurnEvents(), {})
   assert.equal(model.turns.length, 2)
@@ -182,4 +250,42 @@ test('M2 纯函数：同输入同输出，且不修改入参', () => {
   const b = project(events, { exportedAt: T0 })
   assert.deepEqual(a, b)
   assert.equal(JSON.stringify(events), snapshot)
+})
+
+// ---- workspace/changes：本轮文件改动摘要 ------------------------------------
+
+test('workspace/changes 摘要挂到对应轮次的助手消息上', () => {
+  const events = [
+    { type: 'user/message', seq: 1, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '改一下' }], source: { kind: 'user' } } },
+    { type: 'turn/start', seq: 2, time: T0 + 1, data: { turn: 1 } },
+    { type: 'assistant/message', seq: 3, time: T0 + 2, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '改好了' }] } } },
+    { type: 'workspace/changes', seq: 4, time: T0 + 3, data: { turn: 1 } },
+    { type: 'turn/end', seq: 5, time: T0 + 4, data: { turn: 1 } },
+  ]
+  const changes = new Map([[4, {
+    kind: 'changes' as const,
+    files: [{ path: 'a.ts', display: 'a.ts', added: 3, deleted: 1 }],
+    total: 1,
+    added: 3,
+    deleted: 1,
+  }]])
+  const model = project(events, { changes })
+  const block = [...iterBlocks(model)].find((b) => b.kind === 'changes')
+  assert.ok(block?.kind === 'changes', '必须产出 changes 块')
+  assert.equal(block.files.length, 1)
+  assert.equal(block.added, 3)
+  assert.equal(block.deleted, 1)
+  // 必须挂在第 1 轮的助手消息上，而不是开一个新的伪用户轮
+  assert.equal(model.turns.length, 1)
+  assert.ok(model.turns[0]?.assistants.some((m) => m.blocks.some((b) => b.kind === 'changes')))
+})
+
+test('没有 changes 数据时整块不渲染（不伪造「未改动」）', () => {
+  const events = [
+    { type: 'user/message', seq: 1, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: 'q' }], source: { kind: 'user' } } },
+    { type: 'workspace/changes', seq: 2, time: T0 + 1, data: { turn: 1 } },
+  ]
+  // 不传 changes：模拟 Host 重启后取不到内存里的摘要
+  const model = project(events, {})
+  assert.equal([...iterBlocks(model)].filter((b) => b.kind === 'changes').length, 0)
 })

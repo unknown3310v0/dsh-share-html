@@ -1,6 +1,6 @@
 {
   "name": "dsh-share-html",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Export a DSH session as one self-contained, offline HTML file that looks like the original conversation: three detail presets, per-block switches, built-in redaction, zero scripts and zero external requests.",
   "type": "module",
   "main": "lib/index.js",
@@ -11,6 +11,8 @@
     "snapshot:tokens": "node scripts/snapshot-tokens.mjs",
     "fixture": "node --experimental-strip-types scripts/replay.ts",
     "build": "node scripts/build.mjs",
+    "dev": "node scripts/watch.mjs",
+    "dev:fast": "node scripts/watch.mjs --no-test",
     "prepublishOnly": "npm run build && npm test"
   },
   "files": [

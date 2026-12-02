@@ -250,6 +250,8 @@ function renderBlock(block: Block): string {
       })
     case 'files':
       return renderFiles(block.files)
+    case 'changes':
+      return renderChanges(block)
   }
 }
 
@@ -367,6 +369,46 @@ function renderFiles(files: Extract<Block, { kind: 'files' }>['files']): string 
     })
     .join('')
   return `<div class="files">${cards}</div>`
+}
+
+/**
+ * 一轮的文件改动摘要，对齐 DSH 的「已编辑 N 个文件 +x -y」卡片。
+ *
+ * 用 `<details>`：默认收起，summary 是那行汇总；展开看到每个文件的 +/−。
+ * 交互仍然零脚本。文件多时不是靠 JS 折叠，而是一次全渲染（DSH 的 maxFiles 已封顶）。
+ */
+function renderChanges(block: Extract<Block, { kind: 'changes' }>): string {
+  const counts = `<span class="chg-added">+${block.added}</span><span class="chg-deleted">-${block.deleted}</span>`
+
+  // 单文件时标题用文件名（与 DSH 的 singleTitle 一致），多文件用总数
+  const single = block.total === 1 ? block.files[0] : undefined
+  const title = single ? `已编辑 ${basename(single.display)}` : `已编辑 ${block.total} 个文件`
+
+  const rows = block.files
+    .map((f) => {
+      const stat = f.binary === true
+        ? '<span class="chg-note">二进制</span>'
+        : f.oversized === true
+          ? '<span class="chg-note">过大</span>'
+          : `<span class="chg-added">+${f.added}</span><span class="chg-deleted">-${f.deleted}</span>`
+      return `<li class="chg-row"><span class="chg-path">${esc(f.display)}</span><span class="chg-stat">${stat}</span></li>`
+    })
+    .join('\n')
+
+  // 被 maxFiles 截断时如实说明，不假装是全部
+  const more = block.total > block.files.length
+    ? `<li class="chg-row chg-more">另有 ${block.total - block.files.length} 个文件未列出</li>`
+    : ''
+
+  return `<details class="changes">
+<summary><span class="chg-title">${esc(title)}</span>${counts}</summary>
+<div class="chg-body">
+<ul class="chg-list">
+${rows}
+${more}
+</ul>
+</div>
+</details>`
 }
 
 // ---------------------------------------------------------------------------

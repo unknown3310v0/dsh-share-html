@@ -19,6 +19,7 @@
 import {
   emptyDropped,
   type Block,
+  type ChangesBlock,
   type DroppedCounts,
   type FileMeta,
   type Message,
@@ -41,6 +42,14 @@ export interface ProjectOptions {
   exportedAt?: number
   /** 单条工具结果最多保留的字符数（超出截断并标 truncated）。缺省不限制 */
   maxToolResultChars?: number
+  /**
+   * 文件改动摘要，按 `workspace/changes` 事件的 seq 索引。
+   *
+   * DSH 的事件 payload 只有 `{turn}`，明细要由 Host 侧用
+   * `ctx.workspaceChanges.summary(sessionId, seq)` 取回后传进来。
+   * 取不到就没有这个键——此时整块不渲染（而不是渲染成「未改动」）。
+   */
+  changes?: ReadonlyMap<number, ChangesBlock>
 }
 
 const DEFAULT_TITLE = 'Untitled session'
@@ -186,6 +195,27 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
         clearStepSlots()
         break
       }
+
+      // ---- 本轮文件改动摘要 -----------------------------------------------
+      // 事件本身只有 {turn}，明细靠 options.changes 从 Host 取回。
+      // 挂到本轮最后一条 assistant 消息上，渲染在轮末（与 DSH 的位置一致）。
+      case 'workspace/changes': {
+        const changes = options.changes?.get(raw.seq ?? -1)
+        if (!changes || !changes.files.length) break
+        const turnNo = asNumber(data.turn)
+        const turn = turnNo !== undefined ? turns.find((t) => t.index === turnNo) ?? current : current
+        if (!turn) break
+        const last = turn.assistants[turn.assistants.length - 1]
+        if (last) {
+          last.blocks.push(changes)
+        } else {
+          // 该轮还没有 assistant 消息（一轮只改了文件、没说话）：补一个容器，只放改动块
+          const host = { id: `changes-${turn.index}`, role: 'assistant' as Role, blocks: [changes as Block] }
+          if (at !== undefined) host.at = at
+          turn.assistants.push(host)
+        }
+        break
+      }
       case 'step/end':
         break
 
@@ -228,19 +258,33 @@ function projectUserMessage(msg: RawMessage, at: number | undefined, dropped: Dr
         }
         case 'image': {
           // 硬约束：附件字节不外带。图片在 v1 里只留一条元信息占位。
+          // 真实结构：{ type: 'image', attachment: { attachmentId, mediaType, bytes, width, height, name? } }
           dropped.attachmentBytes += 1
-          files.push({ name: asString(p.name) ?? 'image', type: 'IMG' })
+          const a = asRecord(p.attachment)
+          const meta: FileMeta = {
+            name: asString(a?.name) ?? asString(p.name) ?? 'image',
+            type: 'IMG',
+          }
+          const bytes = asNumber(a?.bytes) ?? asNumber(p.bytes) ?? asNumber(p.size)
+          if (bytes !== undefined) meta.bytes = bytes
+          files.push(meta)
           break
         }
         case 'file':
         case 'attachment': {
-          const name = asString(p.name) ?? asString(p.filename)
+          // 真实结构：{ type: 'file', attachment: { attachmentId, name, bytes } }
+          // —— name / bytes 都嵌在 attachment 里，不在 part 顶层。旧代码只读 p.name，
+          // 于是所有用户上传的文件都被判成「没有文件名」，整张卡片静默消失。
+          const a = asRecord(p.attachment)
+          const name = asString(a?.name) ?? asString(p.name) ?? asString(p.filename)
           if (!name) {
             dropped.attachmentBytes += 1
             break
           }
           const meta: FileMeta = { name, type: fileType(name) }
-          const bytes = asNumber(p.bytes) ?? asNumber(p.size)
+          const mediaType = asString(a?.mediaType)
+          if (mediaType) meta.type = mediaType
+          const bytes = asNumber(a?.bytes) ?? asNumber(p.bytes) ?? asNumber(p.size)
           if (bytes !== undefined) meta.bytes = bytes
           files.push(meta)
           break
@@ -285,7 +329,24 @@ function collectAssistantBlocks(msg: RawMessage, target: Message, dropped: Dropp
         break
       }
       case 'image': {
+        // 助手侧的图片在 v1 里不渲染（标题只承诺「不含外链」），但要计入统计。
         dropped.attachmentBytes += 1
+        break
+      }
+      case 'file':
+      case 'attachment': {
+        // DSH 的 file 块只出现在用户消息/命令里，助手回复正常不会有；
+        // 真出现了也别当成未知类型吞掉，按用户侧同一套元信息渲染。
+        const a = asRecord(p.attachment)
+        const name = asString(a?.name) ?? asString(p.name) ?? asString(p.filename)
+        if (!name) {
+          dropped.attachmentBytes += 1
+          break
+        }
+        const meta: FileMeta = { name, type: asString(a?.mediaType) ?? fileType(name) }
+        const bytes = asNumber(a?.bytes) ?? asNumber(p.bytes) ?? asNumber(p.size)
+        if (bytes !== undefined) meta.bytes = bytes
+        target.blocks.push({ kind: 'files', files: [meta] })
         break
       }
       case 'tool-call':

@@ -13,6 +13,7 @@ import type { RawEvent } from './events.ts'
 import { exportSession } from './index.ts'
 import { project } from './project.ts'
 import type { Turn } from './model.ts'
+import type { ChangesBlock } from './model.ts'
 import {
   MAX_ARG_CHARS,
   errorResponse,
@@ -39,7 +40,37 @@ export interface HostContext {
     readSession(sessionId: string): Promise<LogSnapshot>
     readTitle?(sessionId: string): Promise<{ title?: string } | undefined>
   }
+  /**
+   * 本轮文件改动摘要。
+   *
+   * 会话日志里 `workspace/changes` 事件只存 `{turn}`，明细由这个服务从
+   * Host 内存里取。**只有会话仍被本 Host 持有、进程没重启时才取得到**；
+   * 重启后导出旧会话一律拿不到，此时该块整体不渲染。
+   */
+  workspaceChanges?: {
+    summary(
+      sessionId: string,
+      seq: number,
+    ): WorkspaceChangesSummary | undefined
+  }
   logger?: { info(msg: string, ...args: unknown[]): void; warn(msg: string, ...args: unknown[]): void }
+}
+
+/** DSH `workspaceChanges.summary()` 的返回形状（只声明用到的字段）。 */
+export interface WorkspaceChangesSummary {
+  turn: number
+  cwd: string
+  files: Array<{
+    path: string
+    display: string
+    added: number
+    deleted: number
+    binary?: true
+    oversized?: true
+  }>
+  total: number
+  added: number
+  deleted: number
 }
 
 /** 单次导出的产物硬上限：超过就带 warning 而不是让浏览器卡死（DESIGN 7）。 */
@@ -89,6 +120,8 @@ export async function renderForRequest(
       warnings.push(`会话事件过多，仅导出前 ${MAX_EVENTS} 条（共 ${events.length} 条）`)
     }
 
+    const changes = collectChanges(ctx, request.sessionId, truncatedEvents)
+
     const shareOptions: Partial<ShareOptions> = {}
     if (request.turns !== undefined) shareOptions.turns = request.turns
     if (request.include) shareOptions.include = { ...presetInclude(request.preset as Preset), ...request.include } as ShareOptions['include']
@@ -106,6 +139,7 @@ export async function renderForRequest(
       projectOptions: {
         sessionId: request.sessionId,
         ...(title ? { title } : {}),
+        ...(changes.size ? { changes } : {}),
       },
       meta: { timeZone },
       exportedAt: now(),
@@ -234,6 +268,55 @@ export function toRawEvents(snapshot: LogSnapshot): RawEvent[] {
       raw.data = event.data as Record<string, unknown>
     }
     out.push(raw)
+  }
+  return out
+}
+
+/**
+ * 把每个 `workspace/changes` 事件对应的文件改动摘要取回来，按事件 seq 索引。
+ *
+ * 三个前提，缺一个就返回空表（整块不渲染，而不是渲染成「没有改动」）：
+ *   1. Host 上下文里有 `workspaceChanges` 服务
+ *   2. 该会话仍被这个 Host 持有（重启后内存里就没了）
+ *   3. Host 认得出这个 seq
+ *
+ * 单条取失败不影响整体：跳过它，其余照常渲染。
+ */
+export function collectChanges(
+  ctx: HostContext,
+  sessionId: string,
+  events: readonly RawEvent[],
+): Map<number, ChangesBlock> {
+  const out = new Map<number, ChangesBlock>()
+  const service = ctx.workspaceChanges
+  if (!service) return out
+
+  for (const event of events) {
+    if (event.type !== 'workspace/changes') continue
+    const seq = event.seq
+    if (typeof seq !== 'number') continue
+    let summary: WorkspaceChangesSummary | undefined
+    try {
+      summary = service.summary(sessionId, seq)
+    } catch (error) {
+      ctx.logger?.warn('[dsh-share-html] 读取文件改动摘要失败（seq=%s）：%s', seq, String(error))
+      continue
+    }
+    if (!summary || !Array.isArray(summary.files)) continue
+    out.set(seq, {
+      kind: 'changes',
+      files: summary.files.map((f) => ({
+        path: f.path,
+        display: f.display,
+        added: f.added,
+        deleted: f.deleted,
+        ...(f.binary === true ? { binary: true } : {}),
+        ...(f.oversized === true ? { oversized: true } : {}),
+      })),
+      total: summary.total,
+      added: summary.added,
+      deleted: summary.deleted,
+    })
   }
   return out
 }

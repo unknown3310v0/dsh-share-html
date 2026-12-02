@@ -201,6 +201,17 @@ function redactBlock(block: Block, options: RedactOptions, hits: Hits): Block {
         kind: 'files',
         files: block.files.map((f) => ({ ...f, name: redactText(f.name, options, hits) })),
       }
+    case 'changes':
+      // display 里可能带绝对路径或家目录路径（DSH 对工作目录之外的文件就是这样给），
+      // 走同一套路径脱敏，否则改动列表会成为新的目录结构泄露点。
+      return {
+        ...block,
+        files: block.files.map((f) => ({
+          ...f,
+          path: redactText(f.path, options, hits),
+          display: redactText(f.display, options, hits),
+        })),
+      }
     case 'tool': {
       const out: ToolCallBlock = { ...block }
       if (block.args !== undefined) out.args = redactText(block.args, options, hits)

@@ -93,6 +93,41 @@ export interface FilesBlock {
   files: FileMeta[]
 }
 
+/** 一轮里被改动的文件（对应 DSH 的 workspace/changes 摘要）。 */
+export interface ChangedFile {
+  /** 路径相对会话工作目录，或工作目录之外的绝对路径 */
+  path: string
+  /** 展示用标签：工作目录内相对路径、`../` 上层路径、`~` 家目录路径或绝对路径 */
+  display: string
+  /** 新增行数；二进制/超大文件为 0 */
+  added: number
+  /** 删除行数；二进制/超大文件为 0 */
+  deleted: number
+  /** git 报告为二进制，或某一侧含 NUL 字节 */
+  binary?: boolean
+  /** 某一侧超过记录的字节上限：只列文件，没有行数 */
+  oversized?: boolean
+}
+
+/**
+ * 一轮的文件改动摘要。
+ *
+ * 重要：DSH 的 `workspace/changes` 事件 payload 只有 `{turn}`，
+ * 文件明细缓存在 Host 进程内存里（`ctx.workspaceChanges.summary()`）。
+ * 因此这个块**可能取不到**——重启 Host 后导出旧会话就拿不到。
+ * 取不到时整块不出现，而不是显示成「未改动」。
+ */
+export interface ChangesBlock {
+  kind: 'changes'
+  files: ChangedFile[]
+  /** 改动文件总数（含被 maxFiles 截断掉的） */
+  total: number
+  /** 全部改动文件的新增行数合计 */
+  added: number
+  /** 全部改动文件的删除行数合计 */
+  deleted: number
+}
+
 export type Block =
   | TextBlock
   | ReasoningBlock
@@ -100,6 +135,7 @@ export type Block =
   | ToolCallBlock
   | ResearchBlock
   | FilesBlock
+  | ChangesBlock
 
 /** 一条消息。user 消息通常只有 text + files；assistant 消息可含任意过程块。 */
 export interface Message {
