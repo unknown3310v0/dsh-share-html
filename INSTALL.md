@@ -59,7 +59,9 @@
 <details>
 <summary>展开查看整页效果（1280 × 3800）</summary>
 
-![整页效果](assets/screenshot-export-full.png)
+<br>
+
+<img src="assets/screenshot-export-full.png" alt="整页效果" width="760">
 
 </details>
 
