@@ -119,19 +119,21 @@ dsh plugin --profile web add github:unknown3310v0/dsh-share-html
 - 无 `<script>`、无 `<link>`、无 `<img>` 外链
 - 深浅主题跟随系统偏好
 - 文件附件只显示名称/类型/大小，不含字节内容
+- 每轮末尾的「已编辑 N 个文件 +x −y」摘要可展开查看逐文件行数（受上面的限制影响）
 
 ## 已知限制
 
 - **仅 Web**：`dsh.client.platform` 为 `web`，暂不支持其他端。
 - **locale 未接线**：`locale/*.json` 已备好，但界面文案目前是中文硬编码，非中文用户看到的是中文。
 - **体积**：「完整」档产物中约 90% 是工具结果原文（这本就是该档的定义）。几十轮带大量工具调用的会话可到数百 KB；只要结论请选「对话」档。
+- **文件改动摘要受限于 Host 内存**：DSH 的 `workspace/changes` 事件只记录轮次号，改动明细缓存在 Host 进程内存里。重启 DSH 后再导出旧会话，这一块拿不到（此时不显示，而不是显示成「没有改动」）。
 
 ## 开发
 
 ```bash
 npm install          # 只有一个 devDependency：esbuild
 npm run build        # 把 src/host 打包成 lib/kernel.js
-npm test             # 197 条测试
+npm test             # 211 条测试
 ```
 
 测试只需 Node 内置 `node:test`，但 `build` 需要 esbuild。
