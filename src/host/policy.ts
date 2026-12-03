@@ -217,9 +217,22 @@ function pruneBlock(block: Block, include: ShareInclude, stats: PolicyStats): Bl
       return include.deepResearch ? block : null
 
     case 'tool': {
+      // ask_user_question 是对话的一部分，不是「过程」：用户在 DSH 里看到的就是
+      // 一张问题卡片，所以即使关掉工具调用（对话档）也要保留它。
+      if (block.questions?.length) {
+        const out: ToolCallBlock = { kind: 'tool', name: block.name, status: block.status }
+        if (block.callId) out.callId = block.callId
+        out.questions = block.questions
+        if (block.answers) out.answers = block.answers
+        return out
+      }
       if (!include.toolCalls) return null
       const out: ToolCallBlock = { kind: 'tool', name: block.name, status: block.status }
       if (block.callId) out.callId = block.callId
+      // 结构化问答要原样带过去：渲染层靠它决定走「问答卡片」还是普通工具行。
+      // 这是整块重建而非 spread，漏掉字段就会静默退回原始 JSON。
+      if (block.questions) out.questions = block.questions
+      if (block.answers) out.answers = block.answers
 
       if (block.args !== undefined) {
         const cut = clip(block.args, include.toolArgumentChars)

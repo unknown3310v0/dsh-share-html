@@ -69,7 +69,7 @@ html { -webkit-text-size-adjust: 100%; }
 
 body {
   margin: 0;
-  background: var(--dsh-bg-base);
+  background: var(--dsh-input-major);
   color: var(--dsh-label-primary);
   font-family: var(--dsh-font-text);
   font-size: 14px;
@@ -329,7 +329,364 @@ details.changes > summary .chg-deleted { flex: none; font-size: 12px; }
 
 .chg-more { color: var(--dsh-label-tertiary); font-style: italic; }
 
-/* ---------- 折叠块（思考 / 工具 / 检索 / 深研） ---------- */
+/* 可点的文件行：整行是一条指向抽屉的链接 */
+.chg-row .chg-link,
+.chg-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 0;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--dsh-radius-sm);
+  transition: background 100ms ease;
+}
+
+.chg-link:hover { background: var(--dsh-markdown-tag); }
+
+.chg-link .chg-path {
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 2px;
+  transition: text-decoration-color 100ms ease;
+}
+
+.chg-link:hover .chg-path { text-decoration-color: currentColor; }
+
+/* 没有 diff 的行不可点 */
+.chg-row[data-no-diff] .chg-path { text-decoration: none; }
+
+.chg-note-line {
+  margin: 8px 14px 0;
+  color: var(--dsh-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* ---------- diff 右侧抽屉（纯 CSS :target，零 JS） ---------- */
+
+/*
+ * 点击文件行 → 浏览器跳到 #diff-N-M → 该抽屉匹配 :target → 滑入。
+ * 关闭按钮指向不存在的锚点 #diff-closed，点击后 :target 失配 → 滑出。
+ * 抽屉固定在右侧、始终占据文档但默认移出屏幕，所以不影响正文排版。
+ */
+.dif-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 92vw);
+  height: 100vh;
+  border-left: .5px solid var(--dsh-border-l2);
+  background: var(--dsh-bg-base);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, .08);
+  transform: translateX(102%);
+  visibility: hidden;
+  transition: transform .18s ease, visibility .18s ease;
+}
+
+.dif-drawer:target {
+  transform: translateX(0);
+  visibility: visible;
+}
+
+.dif-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 12px 16px;
+  border-bottom: .5px solid var(--dsh-border-l2);
+}
+
+.dif-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsh-label-primary);
+  font-family: var(--dsh-font-code);
+  font-size: 13px;
+}
+
+.dif-stat { flex: none; display: inline-flex; gap: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.dif-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--dsh-radius-sm);
+  color: var(--dsh-label-tertiary);
+  font-size: 18px;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.dif-close:hover { background: var(--dsh-markdown-tag); color: var(--dsh-label-primary); }
+
+.dif-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 0 24px;
+}
+
+.dif-empty {
+  margin: 12px 16px;
+  color: var(--dsh-label-tertiary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.dif-hunk {
+  border-collapse: collapse;
+  width: 100%;
+  font-family: var(--dsh-font-code);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.dif-no {
+  width: 1%;
+  padding: 0 8px;
+  color: var(--dsh-label-caption);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  vertical-align: top;
+  user-select: none;
+}
+
+.dif-text {
+  padding: 0 16px 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--dsh-label-primary);
+  vertical-align: top;
+}
+
+.dif-mark { display: inline-block; width: 1ch; color: inherit; opacity: .5; }
+
+/* 增删行的底色，深浅主题都可用 color-mix */
+.dif-line[data-kind="add"] { background: color-mix(in srgb, var(--dsh-state-success-primary) 12%, transparent); }
+.dif-line[data-kind="del"] { background: color-mix(in srgb, var(--dsh-state-error-primary) 12%, transparent); }
+.dif-line[data-kind="ctx"] { color: var(--dsh-label-secondary); }
+
+@media (prefers-reduced-motion: reduce) {
+  .dif-drawer { transition: none; }
+}
+
+/* 打印时抽屉不占位 */
+@media print {
+  .dif-drawer { display: none; }
+}
+
+
+/* ---------- 运行中轮次的横幅 ---------- */
+
+/*
+ * 导出产物以「已完成」态为基准；会话仍在跑时这一轮没有 turn/end，
+ * 不能给「已完成，用时 X」，改为明确标注这是快照。
+ */
+.turn-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 6px;
+  padding: 6px 12px;
+  border: .5px solid var(--dsh-border-l2);
+  border-radius: var(--dsh-radius-sm);
+  background: var(--dsh-markdown-tag);
+  color: var(--dsh-label-tertiary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.open-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dsh-state-warn-primary);
+}
+
+.open-text { color: var(--dsh-label-secondary); }
+
+.open-elapsed { font-variant-numeric: tabular-nums; }
+
+.open-note { margin-left: auto; font-size: 12px; }
+
+/* ---------- 提问（ask_user_question） ---------- */
+
+/*
+ * 结构对齐 DSH 的 QuestionToolRow：
+ *   行：图标 16px + 「提问」13/24 + 2×2 圆点 + 摘要 13/24 截断 + 箭头
+ *   体：AskQuestionCard，dt 问题 tertiary 灰 / dd 回答 primary
+ * 行与其它工具行同一套视觉（小型灰色可点击文字），默认收起。
+ */
+
+.ask-row { display: flex; flex-direction: column; }
+
+.ask-disclosure { margin: 2px 0; }
+
+.ask-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 0;
+  list-style: none;
+  cursor: pointer;
+  color: var(--dsh-label-tertiary);
+  font-size: 13px;
+  line-height: 24px;
+  transition: color 100ms ease;
+}
+
+.ask-disclosure > summary::-webkit-details-marker { display: none; }
+.ask-disclosure > summary:hover { color: var(--dsh-label-secondary); }
+
+/* 问号图标：DSH 用 IconQuestionOutlineRegular，静态产物用纯 CSS 画 */
+.ask-icon {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  opacity: .75;
+}
+
+.ask-icon::after {
+  content: "?";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.ask-title { flex: none; font-weight: 400; }
+
+/* 2×2 圆点分隔符：DSH 的 .sep */
+.ask-sep {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  margin: 0 8px 0 -2px;
+  border-radius: 1px;
+  background: var(--dsh-label-caption);
+}
+
+.ask-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 24px;
+}
+
+.ask-chevron {
+  flex: none;
+  width: 0;
+  height: 0;
+  margin-left: 4px;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid currentColor;
+  opacity: .7;
+  transition: transform 100ms ease;
+}
+
+.ask-disclosure[open] > summary .ask-chevron { transform: rotate(90deg); }
+
+/* ---- AskQuestionCard ---- */
+
+.ask-body { padding: 4px 0 2px; }
+
+.ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 360px;
+  margin: 4px 0 4px 4px;
+  padding: 16px 20px;
+  overflow-y: auto;
+  border: .5px solid var(--dsh-border-l1);
+  border-radius: var(--dsh-radius-lg);
+  background: var(--dsh-input-major);
+}
+
+.ask-list { margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+
+.ask-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+.ask-dt,
+.ask-dd { margin: 0; }
+
+.ask-header {
+  display: block;
+  color: var(--dsh-label-tertiary);
+  font-size: 14px;
+  line-height: 24px;
+}
+
+/* 问题：tertiary 灰，与回答形成层级差 */
+.ask-question {
+  display: block;
+  margin: 0;
+  color: var(--dsh-label-tertiary);
+  font-size: 14px;
+  line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 回答：primary 白，一整行 */
+.ask-dd {
+  color: var(--dsh-label-primary);
+  font-size: 14px;
+  line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ask-answer-line { display: block; }
+
+.ask-skipped { color: var(--dsh-label-tertiary); }
+
+/* 未回答态：一句结论 + 问题列表 */
+.ask-verdict {
+  margin: 0;
+  color: var(--dsh-label-primary);
+  font-size: 14px;
+  line-height: 24px;
+}
+
+.ask-question-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--dsh-label-tertiary);
+  font-size: 14px;
+  line-height: 24px;
+}
+
+.ask-list-item { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- 折叠块（思考 / 工具 / 检索 / 深研） ---------- *//* ---------- 折叠块（思考 / 工具 / 检索 / 深研） ---------- */
 
 details.process {
   margin: 2px 0;

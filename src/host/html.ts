@@ -78,7 +78,9 @@ export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderRe
       const head = turnModels.length
         ? `<header class="msg-head"><span class="msg-model">${turnModels.map(esc).join(' · ')}</span></header>\n`
         : ''
-      body.push(`<article class="msg" data-role="assistant">\n${head}${assistantBlocks.join('\n')}\n</article>`)
+      const attrs = turn.status === 'open' ? ' data-status="open"' : ''
+      const banner = turn.status === 'open' ? renderOpenBanner(turn, meta.exportedAt) : ''
+      body.push(`<article class="msg" data-role="assistant"${attrs}>\n${head}${banner}${assistantBlocks.join('\n')}\n</article>`)
     }
   }
 
@@ -198,6 +200,32 @@ function buildFooter(input: {
 // 消息
 // ---------------------------------------------------------------------------
 
+/**
+ * 运行中轮次的横幅。
+ *
+ * 导出产物以「已完成」态为基准，但会话可能正在跑。此时这一轮没有 `turn/end`，
+ * 无法给出「已完成，用时 X」—— 与其伪造成完成，不如明确标注这是快照，
+ * 并给出到导出时刻为止已用的时间。
+ *
+ * DSH 在运行中显示的是带流光动画的计时器（RunningStatus + TextShimmer），
+ * 静态产物没有动画，用纯文字表达同样的信息。
+ */
+function renderOpenBanner(turn: Turn, now: number | undefined): string {
+  const elapsed = turn.startedAt !== undefined && now !== undefined && now > turn.startedAt
+    ? formatElapsed(now - turn.startedAt)
+    : undefined
+  const time = elapsed === undefined ? '' : `<span class="open-elapsed">已用 ${esc(elapsed)}</span>`
+  return `<div class="turn-open" role="note"><span class="open-dot"></span><span class="open-text">进行中</span>${time}<span class="open-note">导出时的快照</span></div>\n`
+}
+
+/** 粗略的时长文案：只到分钟，运行中的计时不需要秒级精度。 */
+function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return minutes > 0 ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`
+}
+
 function renderUserMessage(msg: Message): string {
   const parts: string[] = []
   const fileBlocks = msg.blocks.filter((b) => b.kind === 'files')
@@ -280,6 +308,9 @@ function statusDot(status: string | undefined): string {
 }
 
 function renderTool(block: ToolCallBlock): string {
+  // ask_user_question 有结构化的问答时走专用卡片 —— 否则读者看到的是
+  // 一大段转义 JSON，既读不懂也看不出用户到底选了什么。
+  if (block.questions?.length) return renderAskedQuestions(block)
   const summaryText = toolSummary(block)
   const body: string[] = []
 
@@ -314,7 +345,78 @@ ${body.join('\n')}
 </details>`
 }
 
-/** 工具调用的一行摘要：优先用参数里最有信息量的那个字段。 */
+/**
+ * `ask_user_question` 的渲染 —— 对齐 DSH 的 QuestionToolRow + AskQuestionCard。
+ *
+ * DSH 里提问首先是**一条工具行**，跟其它工具一样是小型灰色可点击文字：
+ *
+ *   [?] 提问 · 选哪种？                         ← 收起态（默认）
+ *   [?] 提问 · 选哪种？                          ← 展开态
+ *       ┌────────────────────────────────┐
+ *       │ 模式                           │      卡片：dt 问题 / dd 回答
+ *       │ 选哪种？                        │
+ *       │ ✓ 保守方案                     │
+ *       └────────────────────────────────┘
+ *
+ * 注意 DSH 的卡片里**只渲染问题和回答，不渲染选项列表** ——
+ * 选项是提问时输入框里的可点按钮，归档后不再出现。
+ * 「回答进度」（3/3 已回答）也不在卡片里，它是行摘要的一部分。
+ */
+function renderAskedQuestions(block: ToolCallBlock): string {
+  const questions = block.questions ?? []
+  const answers = new Map((block.answers ?? []).map((a) => [a.id, a]))
+
+  // 行摘要：DSH 取问题文本（单条时）或首条的 header/问题
+  const head = questions[0]
+  const summaryText = head === undefined
+    ? ''
+    : questions.length === 1
+      ? (head.question ?? '')
+      : (head.header ?? head.question ?? '')
+
+  const interrupted = block.status === 'error'
+  const pending = block.answers === undefined && !interrupted
+  const state = interrupted ? 'interrupted' : pending ? 'pending' : 'answered'
+
+  // 卡片条目：dt 是问题（tertiary 灰），dd 是回答（primary 白）
+  const items = questions.map((q) => {
+    const a = answers.get(q.id)
+    const chosen = a === undefined ? [] : a.selected
+    const lines: string[] = []
+    if (a?.custom !== undefined) lines.push(a.custom)
+    for (const label of chosen) lines.push(label)
+    const dd = lines.length
+      ? lines.map((line) => `<span class="ask-answer-line">${esc(line)}</span>`).join('')
+      : `<span class="ask-skipped">未回答</span>`
+    const dt = q.header
+      ? `<span class="ask-header">${esc(q.header)}</span><span class="ask-question">${esc(q.question)}</span>`
+      : `<span class="ask-question">${esc(q.question)}</span>`
+    return `<div class="ask-item"><dt class="ask-dt">${dt}</dt><dd class="ask-dd">${dd}</dd></div>`
+  }).join('\n')
+
+  // 未回答时 DSH 用另一种形态：一句结论 + 问题列表
+  const body = pending || interrupted
+    ? `<p class="ask-verdict">${interrupted ? '本轮已中断，未提交回答' : '等待回答'}</p>
+<ul class="ask-question-list">
+${questions.map((q) => `<li class="ask-list-item">${esc(q.question)}</li>`).join('\n')}
+</ul>`
+    : `<dl class="ask-list">
+${items}
+</dl>`
+
+  return `<div class="ask-row" data-tool="ask_user_question" data-state="${state}">
+<details class="ask-disclosure">
+<summary><span class="ask-icon" aria-hidden="true"></span><span class="ask-title">提问</span><span class="ask-sep" aria-hidden="true"></span><span class="ask-summary">${esc(summaryText)}</span><span class="ask-chevron"></span></summary>
+<div class="ask-body">
+<div class="ask-card">
+${body}
+</div>
+</div>
+</details>
+</div>`
+}
+
+/** 工具调用的一行摘要：优先用参数里最有信息量的那个字段。 *//** 工具调用的一行摘要：优先用参数里最有信息量的那个字段。 */
 function toolSummary(block: ToolCallBlock): string {
   const fields = block.argsFields ?? []
   const preferred = ['description', 'command', 'file_path', 'path', 'pattern', 'query', 'url', 'name', 'prompt', 'code']
@@ -384,14 +486,25 @@ function renderChanges(block: Extract<Block, { kind: 'changes' }>): string {
   const single = block.total === 1 ? block.files[0] : undefined
   const title = single ? `已编辑 ${basename(single.display)}` : `已编辑 ${block.total} 个文件`
 
+  // 每份改动摘要需要一个唯一前缀给抽屉用（同一会话可能有多轮改动）
+  const uid = `diff-${changeCounter++}`
+
+  const drawers: string[] = []
   const rows = block.files
-    .map((f) => {
+    .map((f, index) => {
       const stat = f.binary === true
         ? '<span class="chg-note">二进制</span>'
         : f.oversized === true
           ? '<span class="chg-note">过大</span>'
           : `<span class="chg-added">+${f.added}</span><span class="chg-deleted">-${f.deleted}</span>`
-      return `<li class="chg-row"><span class="chg-path">${esc(f.display)}</span><span class="chg-stat">${stat}</span></li>`
+      const diff = block.diffs?.get(index)
+      if (!diff) {
+        // 没有 diff 可看：不可点，并说明原因（Host 重启后旧会话就是这样）
+        return `<li class="chg-row" data-no-diff><span class="chg-path">${esc(f.display)}</span><span class="chg-stat">${stat}</span></li>`
+      }
+      const id = `${uid}-${index}`
+      drawers.push(renderDiffDrawer(id, f, diff))
+      return `<li class="chg-row"><a class="chg-link" href="#${esc(id)}"><span class="chg-path">${esc(f.display)}</span><span class="chg-stat">${stat}</span></a></li>`
     })
     .join('\n')
 
@@ -400,6 +513,12 @@ function renderChanges(block: Extract<Block, { kind: 'changes' }>): string {
     ? `<li class="chg-row chg-more">另有 ${block.total - block.files.length} 个文件未列出</li>`
     : ''
 
+  const missingNote = block.files.length > 0 && drawers.length === 0 && block.diffs === undefined
+    ? '<p class="chg-note-line">diff 明细未随会话保留（DSH 重启后旧会话的改动记录会丢失），只能看到增删行数。</p>'
+    : block.files.length > drawers.length
+      ? '<p class="chg-note-line">部分文件没有 diff 明细，点击无预览。</p>'
+      : ''
+
   return `<details class="changes">
 <summary><span class="chg-title">${esc(title)}</span>${counts}</summary>
 <div class="chg-body">
@@ -407,8 +526,92 @@ function renderChanges(block: Extract<Block, { kind: 'changes' }>): string {
 ${rows}
 ${more}
 </ul>
+${missingNote}
 </div>
-</details>`
+</details>
+${drawers.join('\n')}`
+}
+
+/** 改动摘要的序号，用来生成抽屉的 DOM id（同一份产物里必须唯一）。 */
+let changeCounter = 0
+
+/**
+ * 渲染一个文件的 diff 抽屉 —— 纯 CSS 的右侧预览。
+ *
+ * 点击行为靠 `:target`：文件行的链接指向 `#diff-N-M`，CSS 检测到
+ * `:target` 就把对应的抽屉推到屏幕内。关闭按钮是一个指向 `#!` 的链接
+ * （不存在的锚点），点击后 `:target` 失配，抽屉自动退回。
+ *
+ * 零 JS，且不依赖任何外部资源 —— 与产物的离线承诺一致。
+ */
+function renderDiffDrawer(
+  id: string,
+  file: Extract<Block, { kind: 'changes' }>['files'][number],
+  diff: NonNullable<Extract<Block, { kind: 'changes' }>['diffs']> extends ReadonlyMap<number, infer D> ? D : never,
+): string {
+  const closeHref = '#diff-closed'
+
+  let body: string
+  if (diff.kind === 'binary') {
+    body = '<p class="dif-empty">二进制文件，无法逐行对比。</p>'
+  } else if (diff.kind === 'oversized') {
+    body = '<p class="dif-empty">文件过大，未做逐行对比。</p>'
+  } else if (!diff.hunks?.length) {
+    body = diff.before === false
+      ? '<p class="dif-empty">新增文件（内容为空或无法对比）。</p>'
+      : diff.after === false
+        ? '<p class="dif-empty">删除该文件（内容为空或无法对比）。</p>'
+        : '<p class="dif-empty">两侧内容相同，没有差异。</p>'
+  } else {
+    body = renderHunks(diff.hunks, diff.coarse === true)
+  }
+
+  const stat = diff.kind === 'text'
+    ? `<span class="chg-added">+${file.added}</span><span class="chg-deleted">-${file.deleted}</span>`
+    : ''
+
+  return `<aside class="dif-drawer" id="${esc(id)}" role="dialog" aria-label="${esc(file.display)} 的改动">
+<div class="dif-head">
+<span class="dif-path">${esc(file.display)}</span>
+<span class="dif-stat">${stat}</span>
+<a class="dif-close" href="${closeHref}" aria-label="关闭">×</a>
+</div>
+<div class="dif-body">
+${body}
+</div>
+</aside>`
+}
+
+/** 把 hunks 展开成带行号的表格：旧行号、新行号、内容。 */
+function renderHunks(
+  hunks: Array<{ oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }>,
+  coarse: boolean,
+): string {
+  const parts: string[] = []
+  for (const hunk of hunks) {
+    let oldNo = hunk.oldStart
+    let newNo = hunk.newStart
+    const rows = hunk.lines.map((line) => {
+      const mark = line.charAt(0)
+      const text = line.slice(1)
+      const isAdd = mark === '+'
+      const isDel = mark === '-'
+      // `+` 行只有新行号，`-` 行只有旧行号，上下文行两个都有
+      const oldCell = isAdd ? '' : String(oldNo)
+      const newCell = isDel ? '' : String(newNo)
+      if (!isAdd) oldNo += 1
+      if (!isDel) newNo += 1
+      const kind = isAdd ? 'add' : isDel ? 'del' : 'ctx'
+      return `<tr class="dif-line" data-kind="${kind}"><td class="dif-no">${oldCell}</td><td class="dif-no">${newCell}</td><td class="dif-text"><span class="dif-mark">${esc(mark === ' ' ? '' : mark)}</span>${esc(text)}</td></tr>`
+    }).join('\n')
+    parts.push(`<table class="dif-hunk"><tbody>
+${rows}
+</tbody></table>`)
+  }
+  const note = coarse
+    ? '<p class="dif-empty">逐行对比超时，以下按整文件替换展示。</p>'
+    : ''
+  return `${note}${parts.join('\n')}`
 }
 
 // ---------------------------------------------------------------------------

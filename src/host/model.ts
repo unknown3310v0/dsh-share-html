@@ -61,6 +61,28 @@ export interface RetrievalItem {
 }
 
 /** 工具调用。`args` 保留原样（已序列化的文本），截断在 M3 做。 */
+/**
+ * 一个 `ask_user_question` 的问题项。
+ *
+ * 对齐 DSH：调用参数里带 questions，结果里带 answers。
+ * 选项列表对导出读者仍有价值（能看到当时有哪些选择），所以保留。
+ */
+export interface AskedQuestion {
+  id: string
+  /** 可选短标题（如「GUI 验收」） */
+  header?: string
+  question: string
+  options?: Array<{ label: string; description?: string }>
+  multiSelect?: boolean
+}
+
+/** 用户对一个问题的回答：选了哪些项，或填了什么自定义文本。 */
+export interface AskedAnswer {
+  id: string
+  selected: string[]
+  custom?: string
+}
+
 export interface ToolCallBlock {
   kind: 'tool'
   /** 工具名，如 `bash` / `read` / `tradewatcher_quotes` */
@@ -73,6 +95,15 @@ export interface ToolCallBlock {
   argsFields?: Array<{ key: string; value: string }>
   /** 结果正文（已字符串化） */
   result?: string
+  /**
+   * `ask_user_question` 的结构化问答。
+   *
+   * DSH 把这类调用渲染成「问题 / 回答」卡片，而不是原始 JSON；
+   * 导出时同样处理，否则读者看到的是一个巨大的转义 JSON 串。
+   */
+  questions?: AskedQuestion[]
+  /** 用户的回答；设了 `questions` 但没有它就表示尚未回答 */
+  answers?: AskedAnswer[]
   status: ToolStatus
   /** 结果是否被 policy 截断；渲染时在页面上标注 */
   truncated?: boolean
@@ -117,6 +148,38 @@ export interface ChangedFile {
  * 因此这个块**可能取不到**——重启 Host 后导出旧会话就拿不到。
  * 取不到时整块不出现，而不是显示成「未改动」。
  */
+/**
+ * 一个文件的 diff 段（unified 格式）。
+ *
+ * 对齐 DSH 的 `WorkspaceDiffHunk`：每行保留 `+` / `-` / 空格 前缀，
+ * 渲染时按前缀上色。行号在渲染时按 hunks 顺序推算。
+ */
+export interface DiffHunk {
+  /** 起始行（旧文件侧），1-based */
+  oldStart: number
+  /** 旧文件侧行数 */
+  oldLines: number
+  /** 起始行（新文件侧），1-based */
+  newStart: number
+  /** 新文件侧行数 */
+  newLines: number
+  /** 行内容，每行以 `+` / `-` / 空格 开头 */
+  lines: string[]
+}
+
+/** 一个文件的完整对比。取不到内容时只有 kind，没有 hunks。 */
+export interface FileDiff {
+  /** text = 有逐行对比；binary = 二进制；oversized = 文件过大 */
+  kind: 'text' | 'binary' | 'oversized'
+  /** 变更前是否存在该文件 */
+  before?: boolean
+  /** 变更后是否存在该文件 */
+  after?: boolean
+  hunks?: DiffHunk[]
+  /** 逐行对比超时，退化成整文件替换 */
+  coarse?: boolean
+}
+
 export interface ChangesBlock {
   kind: 'changes'
   files: ChangedFile[]
@@ -126,6 +189,14 @@ export interface ChangesBlock {
   added: number
   /** 全部改动文件的删除行数合计 */
   deleted: number
+  /**
+   * 逐文件 diff，按 `files` 的下标索引。
+   *
+   * 与 files 同源：都来自 Host 内存里的 `workspaceChanges` 服务，
+   * 所以重启后导出旧会话两者都取不到。缺失的下标表示这个文件没有 diff 可看，
+   * 渲染时该行不可点，并在卡片上标明。
+   */
+  diffs?: ReadonlyMap<number, FileDiff>
 }
 
 export type Block =
@@ -153,11 +224,27 @@ export interface Message {
  * 一轮对话：从一条 user 消息到下一个 user 之前的全部 assistant 消息。
  * 这是 `turns` 过滤的最小单位（DESIGN O4：沿用 session-export 的「user → 下一 user」定义）。
  */
+/**
+ * 这一轮是怎么结束的。对应 DSH `turn/end` 的 `data.reason.kind`。
+ *
+ * 导出产物只参考「已完成」态：`open` 的轮次按运行中快照处理，
+ * aborted/interrupted/error 的轮次在 DSH 里强制展开（读者要判断出了什么事）。
+ */
+export type TurnEndReason = 'completed' | 'aborted' | 'interrupted' | 'error'
+
 export interface Turn {
   /** 1-based 轮次序号 */
   index: number
   user: Message | null
   assistants: Message[]
+  /** 轮次状态。没有 `turn/end` 就是 open（会话正在跑，或日志被截断） */
+  status: 'open' | 'closed'
+  /** 结束原因；只在 status === 'closed' 时有值 */
+  endReason?: TurnEndReason
+  /** 轮次开始时间（`turn/start` 的 time） */
+  startedAt?: number
+  /** 轮次结束时间（`turn/end` 的 time） */
+  endedAt?: number
 }
 
 export interface SessionModel {
@@ -180,10 +267,12 @@ export interface DroppedCounts {
   attachmentBytes: number
   /** 未知事件类型（不代表丢弃了内容，只是没认出来的事件） */
   unknownEvents: number
+  /** 没等到结果的工具调用（对齐 DSH 运行中的 hidden 行为，导出时不渲染） */
+  pendingToolCalls: number
 }
 
 export function emptyDropped(): DroppedCounts {
-  return { systemMessages: 0, injectedUserContext: 0, attachmentBytes: 0, unknownEvents: 0 }
+  return { systemMessages: 0, injectedUserContext: 0, attachmentBytes: 0, unknownEvents: 0, pendingToolCalls: 0 }
 }
 
 /** 遍历模型里的所有块（policy / redact / stats 共用）。 */

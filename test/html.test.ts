@@ -311,12 +311,20 @@ test('M6 conversation 档在长会话里明显更小', () => {
   const events = []
   let seq = 0
   for (let turn = 1; turn <= 60; turn++) {
+    // 补上 turn/start 与 turn/end：真实会话里每轮都会闭合，
+    // 否则会被判成「仍然运行中」而多出快照横幅，影响体积对比
+    events.push({ type: 'turn/start', seq: ++seq, time: T0 + turn, data: { turn } })
     events.push({ type: 'user/message', seq: ++seq, time: T0 + turn, data: { role: 'user', id: `u${turn}`, content: [{ type: 'text', text: `问题 ${turn}` }], source: { kind: 'user' } } })
     events.push({ type: 'assistant/message', seq: ++seq, time: T0 + turn, data: { turn, step: 1, message: { role: 'assistant', content: [{ type: 'reasoning', text: 'RLONG'.repeat(200) }, { type: 'text', text: '答案' }] } } })
+    events.push({ type: 'turn/end', seq: ++seq, time: T0 + turn + 1000, data: { turn } })
   }
   const conv = exportSession({ events, preset: 'conversation', exportedAt: NOW }).html
   const full = exportSession({ events, preset: 'full', exportedAt: NOW }).html
-  assert.ok(conv.length * 3 < full.length, 'conversation 应显著小于 full')
+  // 核心承诺：conversation 档不含思考正文。
+  // 不用体积比值断言 —— CSS 是两档共享的固定开销，比值会随样式增长而失去意义。
+  assert.equal(conv.includes('RLONG'), false, 'conversation 档不该包含思考正文')
+  assert.equal(full.includes('RLONG'), true, 'full 档应包含思考正文')
+  assert.ok(conv.length < full.length, 'conversation 仍应小于 full')
 })
 
 test('两轮样例在产物里按顺序出现', () => {
@@ -371,4 +379,134 @@ test('modelMeta 关闭时连头部都不渲染，不留空行', () => {
     assert.equal(html.match(/class="msg-head"/), null, `${preset} 档不应有消息头`)
     assert.equal(html.match(/deepseek-v4\.1-flash/), null, `${preset} 档不应出现模型名`)
   }
+})
+
+test('ask_user_question 渲染成问答卡片，而不是原始 JSON', () => {
+  const events: Array<Record<string, unknown>> = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '接着做' }], source: { kind: 'user' } } },
+    {
+      type: 'tool/call', seq: 3, time: T0 + 1,
+      data: {
+        turn: 1, step: 1, callId: 'q1', name: 'ask_user_question',
+        arguments: JSON.stringify({
+          questions: [{ id: 'mode', header: '模式', question: '选哪种？', options: [{ label: '激进方案' }, { label: '保守方案' }] }],
+        }),
+      },
+    },
+    {
+      type: 'tool/result', seq: 4, time: T0 + 2,
+      data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'q1', content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: 'mode', selected: ['保守方案'] }] }) }] } },
+    },
+    { type: 'turn/end', seq: 5, time: T0 + 60000, data: { turn: 1 } },
+  ]
+  for (const preset of ['process', 'full'] as const) {
+    const { html } = exportSession({ events, preset, exportedAt: NOW })
+    const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+    // 结构对齐 DSH QuestionToolRow：一条可折叠的「提问」行 + 展开后的卡片
+    assert.ok(main.includes('class="ask-disclosure"'), `${preset}: 应是可折叠的提问行`)
+    assert.ok(main.includes('class="ask-card"'), `${preset}: 应渲染问答卡片`)
+    assert.ok(main.includes('选哪种？'), `${preset}: 应显示问题原文`)
+    assert.ok(main.includes('保守方案'), `${preset}: 应显示用户选择的答案`)
+    // 问题走 dt（灰），回答走 dd（白）—— 这是视觉层级的关键
+    assert.ok(/<dt class="ask-dt">/.test(main), `${preset}: 问题应在 dt 里`)
+    assert.ok(/<dd class="ask-dd">/.test(main), `${preset}: 回答应在 dd 里`)
+    // 不能再退回原始 JSON
+    assert.equal(main.includes('&quot;questions&quot;'), false, `${preset}: 不应显示原始 JSON`)
+  }
+})
+
+test('ask_user_question 未回答时显示「等待回答」', () => {
+  const events: Array<Record<string, unknown>> = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: 'q' }], source: { kind: 'user' } } },
+    {
+      type: 'tool/call', seq: 3, time: T0 + 1,
+      data: { turn: 1, step: 1, callId: 'q1', name: 'ask_user_question', arguments: JSON.stringify({ questions: [{ id: 'a', question: '要加吗？' }] }) },
+    },
+    { type: 'turn/end', seq: 4, time: T0 + 60000, data: { turn: 1, reason: { kind: 'interrupted' } } },
+  ]
+  const { html } = exportSession({ events, preset: 'full', exportedAt: NOW })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  assert.ok(main.includes('class="ask-card"'), '未回答也要出卡片')
+  assert.ok(main.includes('要加吗？'), '显示问题原文')
+  assert.ok(main.includes('未提交') || main.includes('等待'), '标注未回答状态')
+})
+
+test('ask_user_question 在对话档也保留（它是对话内容，不是过程）', () => {
+  const events: Array<Record<string, unknown>> = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: 'q' }], source: { kind: 'user' } } },
+    {
+      type: 'tool/call', seq: 3, time: T0 + 1,
+      data: { turn: 1, step: 1, callId: 'q1', name: 'ask_user_question', arguments: JSON.stringify({ questions: [{ id: 'a', question: '要加吗？' }] }) },
+    },
+    {
+      type: 'tool/result', seq: 4, time: T0 + 2,
+      data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'q1', content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: 'a', selected: ['要'] }] }) }] } },
+    },
+    { type: 'assistant/message', seq: 5, time: T0 + 3, data: { turn: 1, step: 2, message: { role: 'assistant', content: [{ type: 'text', text: '好' }] } } },
+    { type: 'turn/end', seq: 6, time: T0 + 60000, data: { turn: 1 } },
+  ]
+  // 对话档关掉了所有工具开关，但提问卡片必须还在
+  const { html } = exportSession({ events, preset: 'conversation', exportedAt: NOW })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  assert.ok(main.includes('class="ask-disclosure"'), '对话档应保留提问行')
+  assert.ok(main.includes('class="ask-card"'), '对话档应保留问答卡片')
+  assert.ok(main.includes('要加吗？'), '应显示问题原文')
+  assert.ok(main.includes('>要<') || main.includes('>要</span>'), '应显示用户的选择')
+  // 不能退回「普通工具行」的渲染（data-kind="tool"）
+  assert.equal(main.includes('data-kind="tool"'), false, '不应退回普通工具行样式')
+})
+
+// ---- 文件改动摘要的 diff 抽屉 -------------------------------------------
+
+function changesEvents() {
+  return [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '改' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 3, time: T0 + 1, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '好了' }] } } },
+    { type: 'workspace/changes', seq: 4, time: T0 + 2, data: { turn: 1 } },
+    { type: 'turn/end', seq: 5, time: T0 + 60000, data: { turn: 1 } },
+  ]
+}
+
+test('改动摘要：有 diff 时文件行可点，并渲染右侧抽屉', () => {
+  const changes = new Map([[4, {
+    kind: 'changes' as const,
+    total: 1, added: 3, deleted: 2,
+    files: [{ path: 'a.ts', display: 'a.ts', added: 3, deleted: 2 }],
+    diffs: new Map([[0, {
+      kind: 'text' as const, before: true, after: true,
+      hunks: [{ oldStart: 5, oldLines: 2, newStart: 5, newLines: 3, lines: [' ctx', '-old', '+new1', '+new2'] }],
+    }]]),
+  }]])
+  const model = project(changesEvents(), { changes })
+  const out = renderHtml(model, { version: '0.5.1' })
+  const main = out.html.slice(out.html.indexOf('<main>'), out.html.indexOf('</main>'))
+  assert.ok(main.includes('class="chg-link"'), '文件行应是可点链接')
+  assert.ok(/href="#diff-0-0"/.test(main), '链接应指向抽屉锚点')
+  assert.ok(main.includes('class="dif-drawer"'), '应渲染抽屉')
+  // diff 行带增删标记
+  assert.ok(/dif-line" data-kind="add"/.test(out.html), '应有新增行')
+  assert.ok(/dif-line" data-kind="del"/.test(out.html), '应有删除行')
+  // 行号：上下文行两侧都有
+  assert.ok(out.html.includes('>ctx<') || out.html.includes('ctx'), '应显示行内容')
+  // 关闭按钮指向不存在的锚点，让 :target 失配
+  assert.ok(out.html.includes('href="#diff-closed"'), '关闭链接应指向 #diff-closed')
+})
+
+test('改动摘要：没有 diff 时文件行不可点，并说明原因', () => {
+  const changes = new Map([[4, {
+    kind: 'changes' as const,
+    total: 1, added: 3, deleted: 2,
+    files: [{ path: 'a.ts', display: 'a.ts', added: 3, deleted: 2 }],
+  }]])
+  const model = project(changesEvents(), { changes })
+  const out = renderHtml(model, { version: '0.5.1' })
+  const main = out.html.slice(out.html.indexOf('<main>'), out.html.indexOf('</main>'))
+  assert.equal(main.includes('class="chg-link"'), false, '没有 diff 就不该可点')
+  assert.ok(main.includes('data-no-diff'), '应标记该行无 diff')
+  assert.equal(main.includes('class="dif-drawer"'), false, '不该渲染空抽屉')
+  assert.ok(/diff 明细未随会话保留|没有 diff/.test(main), '应说明为什么看不到 diff')
 })

@@ -18,6 +18,8 @@
 
 import {
   emptyDropped,
+  type AskedAnswer,
+  type AskedQuestion,
   type Block,
   type ChangesBlock,
   type DroppedCounts,
@@ -70,8 +72,15 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
   /** 块的归属消息：callId → assistant message，便于结果落到正确消息上 */
   const callOwner = new Map<string, Message>()
 
-  const openTurn = (user: Message | null): Turn => {
-    const turn: Turn = { index: turns.length + 1, user, assistants: [] }
+  const openTurn = (user: Message | null, at?: number): Turn => {
+    const turn: Turn = {
+      index: turns.length + 1,
+      user,
+      assistants: [],
+      // 默认 open：只有真的收到 turn/end 才算结束
+      status: 'open',
+    }
+    if (at !== undefined) turn.startedAt = at
     turns.push(turn)
     current = turn
     return turn
@@ -134,7 +143,7 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
         }
         const user = projectUserMessage(msg, at, dropped)
         if (!user) break
-        openTurn(user)
+        openTurn(user, at)
         clearStepSlots()
         break
       }
@@ -166,6 +175,11 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
         if (argsText !== undefined) block.args = argsText
         const fields = argsToFields(rawArgs)
         if (fields.length) block.argsFields = fields
+        // ask_user_question：把参数里的 questions 解析成结构，渲染成问答卡片
+        if (name === 'ask_user_question' || name === 'request_user_input') {
+          const questions = parseAskedQuestions(rawArgs)
+          if (questions.length) block.questions = questions
+        }
         owner.blocks.push(block)
         if (callId) {
           pendingCalls.set(callId, block)
@@ -186,11 +200,30 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
         const text = partsToText(msg.content)
         const isError = msg.isError === true || asRecord(data)?.isError === true
         applyResult(block, text, isError, options.maxToolResultChars)
+        // ask_user_question 的回答：从结果 JSON 里取 answers
+        if (block.questions?.length) {
+          const answers = parseAskedAnswers(text)
+          if (answers.length) block.answers = answers
+        }
         break
       }
 
-      // ---- 轮次与步骤边界（只影响归并） -----------------------------------
+      // ---- 轮次与步骤边界 -----------------------------------------------
+      case 'turn/start': {
+        // 有些会话没有 turn/start（被裁剪的日志），有就补上开始时间
+        if (current !== null && current.startedAt === undefined && at !== undefined) current.startedAt = at
+        break
+      }
       case 'turn/end': {
+        if (current !== null) {
+          current.status = 'closed'
+          if (at !== undefined) current.endedAt = at
+          const reasonKind = asString(asRecord(data.reason)?.kind)
+          // DSH 只有这几种；认不出按正常完成处理
+          current.endReason = reasonKind === 'aborted' || reasonKind === 'interrupted' || reasonKind === 'error'
+            ? reasonKind
+            : 'completed'
+        }
         current = null
         clearStepSlots()
         break
@@ -223,6 +256,28 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
         // 不认识的类型不计入 dropped（它没被丢弃，只是不关心）。
         break
       }
+    }
+  }
+
+  // 丢弃还没等到结果的工具（status === 'pending'）。
+  //
+  // DSH 在运行中把这类调用的 visibility 设为 'hidden'（conversation-nodes/tool.ts
+  // 的 buildViewNode：preparing 阶段不渲染）。导出产物对齐这个行为 ——
+  // 「调用了但没返回」对读者没有信息量，留着反而误以为它失败了。
+  for (const turn of turns) {
+    for (let i = 0; i < turn.assistants.length; i += 1) {
+      const msg = turn.assistants[i]
+      if (!msg) continue
+      // 例外：ask_user_question 即使没等到回答也要保留 —— 它是用户实际
+      // 看到（并可能正在犹豫）的一次交互，丢掉会让读者以为从没问过。
+      const kept = msg.blocks.filter((b) => !(
+        b.kind === 'tool'
+        && b.status === 'pending'
+        && b.questions === undefined
+      ))
+      if (kept.length === msg.blocks.length) continue
+      dropped.pendingToolCalls += msg.blocks.length - kept.length
+      turn.assistants[i] = { ...msg, blocks: kept }
     }
   }
 
@@ -385,6 +440,87 @@ export function partsToText(content: unknown): string {
 }
 
 /** 工具参数 → 结构化字段列表。JSON 对象才拆；否则原样一行。 */
+/**
+ * 从 `ask_user_question` 的调用参数里取出问题列表。
+ *
+ * 参数形如 `{ questions: [{ id, header?, question, options?, multi_select? }] }`。
+ * 解析失败或形状不对就返回空数组 —— 调用方据此退回普通的工具渲染。
+ */
+export function parseAskedQuestions(rawArgs: unknown): AskedQuestion[] {
+  let parsed: unknown = rawArgs
+  if (typeof rawArgs === 'string') {
+    try {
+      parsed = JSON.parse(rawArgs)
+    } catch {
+      return []
+    }
+  }
+  const rec = asRecord(parsed)
+  const list = Array.isArray(rec?.questions) ? rec.questions : null
+  if (!list) return []
+  const out: AskedQuestion[] = []
+  for (const item of list) {
+    const q = asRecord(item)
+    if (!q) continue
+    const text = asString(q.question)
+    if (!text) continue
+    const question: AskedQuestion = { id: asString(q.id) ?? String(out.length), question: text }
+    const header = asString(q.header)
+    if (header) question.header = header
+    if (Array.isArray(q.options)) {
+      const options: Array<{ label: string; description?: string }> = []
+      for (const opt of q.options) {
+        const o = asRecord(opt)
+        const label = asString(o?.label)
+        if (!label) continue
+        const description = asString(o?.description)
+        options.push(description ? { label, description } : { label })
+      }
+      if (options.length) question.options = options
+    }
+    // DSH 用 multi_select，工具 schema 里也有 multiSelect 写法，两种都认
+    const multi = q.multi_select === true || q.multiSelect === true
+    if (multi) question.multiSelect = true
+    out.push(question)
+  }
+  return out
+}
+
+/**
+ * 从 `ask_user_question` 的结果里取出回答。
+ *
+ * 结果形如 `{"answers":[{"id":"q1","selected":["选项 A"],"custom":"..."}]}`；
+ * 有些适配器把它包在 content 的 text 里，所以调用方传进来的是纯文本。
+ */
+export function parseAskedAnswers(text: string): AskedAnswer[] {
+  const trimmed = text.trim()
+  if (!trimmed) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    return []
+  }
+  const rec = asRecord(parsed)
+  const list = Array.isArray(rec?.answers) ? rec.answers : null
+  if (!list) return []
+  const out: AskedAnswer[] = []
+  for (const item of list) {
+    const a = asRecord(item)
+    if (!a) continue
+    const id = asString(a.id)
+    if (!id) continue
+    const selected = Array.isArray(a.selected)
+      ? a.selected.map((v) => asString(v)).filter((v): v is string => typeof v === 'string' && v !== '')
+      : []
+    const custom = asString(a.custom)
+    const answer: AskedAnswer = { id, selected }
+    if (custom && custom.trim()) answer.custom = custom
+    out.push(answer)
+  }
+  return out
+}
+
 export function argsToFields(rawArgs: unknown): Array<{ key: string; value: string }> {
   let parsed: unknown = rawArgs
   if (typeof rawArgs === 'string') {

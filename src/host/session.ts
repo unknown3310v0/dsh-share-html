@@ -13,7 +13,7 @@ import type { RawEvent } from './events.ts'
 import { exportSession } from './index.ts'
 import { project } from './project.ts'
 import type { Turn } from './model.ts'
-import type { ChangesBlock } from './model.ts'
+import type { ChangesBlock, FileDiff } from './model.ts'
 import {
   MAX_ARG_CHARS,
   errorResponse,
@@ -52,8 +52,31 @@ export interface HostContext {
       sessionId: string,
       seq: number,
     ): WorkspaceChangesSummary | undefined
+    /**
+     * 取某个文件的逐行对比。
+     *
+     * 与 summary 同源（都在 Host 内存里），但可能是异步的 —— 它会现算
+     * 对比。取不到返回 undefined（会话已释放 / 重启后旧会话）。
+     */
+    diff(
+      sessionId: string,
+      seq: number,
+      index: number,
+      signal: AbortSignal,
+    ): Promise<WorkspaceFileDiff | undefined>
   }
   logger?: { info(msg: string, ...args: unknown[]): void; warn(msg: string, ...args: unknown[]): void }
+}
+
+/** DSH `workspaceChanges.diff()` 的返回形状（只声明用到的字段）。 */
+export interface WorkspaceFileDiff {
+  kind: 'text' | 'binary' | 'oversized'
+  path: string
+  display: string
+  before?: boolean
+  after?: boolean
+  hunks?: Array<{ oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }>
+  coarse?: boolean
 }
 
 /** DSH `workspaceChanges.summary()` 的返回形状（只声明用到的字段）。 */
@@ -120,7 +143,7 @@ export async function renderForRequest(
       warnings.push(`会话事件过多，仅导出前 ${MAX_EVENTS} 条（共 ${events.length} 条）`)
     }
 
-    const changes = collectChanges(ctx, request.sessionId, truncatedEvents)
+    const changes = await collectChanges(ctx, request.sessionId, truncatedEvents)
 
     const shareOptions: Partial<ShareOptions> = {}
     if (request.turns !== undefined) shareOptions.turns = request.turns
@@ -282,11 +305,11 @@ export function toRawEvents(snapshot: LogSnapshot): RawEvent[] {
  *
  * 单条取失败不影响整体：跳过它，其余照常渲染。
  */
-export function collectChanges(
+export async function collectChanges(
   ctx: HostContext,
   sessionId: string,
   events: readonly RawEvent[],
-): Map<number, ChangesBlock> {
+): Promise<Map<number, ChangesBlock>> {
   const out = new Map<number, ChangesBlock>()
   const service = ctx.workspaceChanges
   if (!service) return out
@@ -303,21 +326,84 @@ export function collectChanges(
       continue
     }
     if (!summary || !Array.isArray(summary.files)) continue
+    const files = summary.files.map((f) => ({
+      path: f.path,
+      display: f.display,
+      added: f.added,
+      deleted: f.deleted,
+      ...(f.binary === true ? { binary: true } : {}),
+      ...(f.oversized === true ? { oversized: true } : {}),
+    }))
+    // 逐文件抓 diff：读者点开文件要看的是对比内容，静态产物必须提前内嵌
+    const diffs = await collectDiffs(ctx, service, sessionId, seq, files.length)
     out.set(seq, {
       kind: 'changes',
-      files: summary.files.map((f) => ({
-        path: f.path,
-        display: f.display,
-        added: f.added,
-        deleted: f.deleted,
-        ...(f.binary === true ? { binary: true } : {}),
-        ...(f.oversized === true ? { oversized: true } : {}),
-      })),
+      files,
       total: summary.total,
       added: summary.added,
       deleted: summary.deleted,
+      ...(diffs.size ? { diffs } : {}),
     })
   }
+  return out
+}
+
+/**
+ * 抓取一份改动摘要里每个文件的逐行对比。
+ *
+ * 单个文件失败不影响其它文件：跳过那一个，渲染时该行不可点。
+ * 有并发上限 —— 大改动（几十个文件）时避免一次开太多 git 进程。
+ */
+const DIFF_CONCURRENCY = 4
+
+async function collectDiffs(
+  ctx: HostContext,
+  service: NonNullable<HostContext['workspaceChanges']>,
+  sessionId: string,
+  seq: number,
+  count: number,
+): Promise<Map<number, FileDiff>> {
+  const out = new Map<number, FileDiff>()
+  if (count === 0) return out
+
+  const take = async (index: number): Promise<void> => {
+    const controller = new AbortController()
+    try {
+      const diff = await service.diff(sessionId, seq, index, controller.signal)
+      if (!diff) return
+      const file: FileDiff = { kind: diff.kind }
+      if (diff.kind === 'text') {
+        if (diff.before !== undefined) file.before = diff.before
+        if (diff.after !== undefined) file.after = diff.after
+        if (diff.coarse === true) file.coarse = true
+        file.hunks = (diff.hunks ?? []).map((h) => ({
+          oldStart: h.oldStart,
+          oldLines: h.oldLines,
+          newStart: h.newStart,
+          newLines: h.newLines,
+          lines: Array.isArray(h.lines) ? h.lines.map((l) => String(l)) : [],
+        }))
+      }
+      out.set(index, file)
+    } catch (error) {
+      ctx.logger?.warn('[dsh-share-html] 读取 diff 失败（seq=%s index=%s）：%s', seq, index, String(error))
+    }
+  }
+
+  // 分批并发
+  let next = 0
+  const workers: Promise<void>[] = []
+  for (let w = 0; w < Math.min(DIFF_CONCURRENCY, count); w += 1) {
+    workers.push((async () => {
+      for (;;) {
+        const index = next
+        next += 1
+        if (index >= count) return
+        await take(index)
+      }
+    })())
+  }
+  await Promise.all(workers)
   return out
 }
 

@@ -289,3 +289,101 @@ test('没有 changes 数据时整块不渲染（不伪造「未改动」）', ()
   const model = project(events, {})
   assert.equal([...iterBlocks(model)].filter((b) => b.kind === 'changes').length, 0)
 })
+
+// ---- 导出目标状态：完成态基准 -------------------------------------------
+
+test('没有 turn/end 的轮次标记为 open（会话仍在运行）', () => {
+  const events = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: 'q' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 3, time: T0 + 1, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'a' }] } } },
+  ]
+  const model = project(events)
+  assert.equal(model.turns[0]?.status, 'open')
+  assert.equal(model.turns[0]?.endReason, undefined)
+  assert.equal(model.turns[0]?.startedAt, T0)
+})
+
+test('turn/end 记录结束原因与结束时间', () => {
+  const events = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: 'q' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 3, time: T0 + 1, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'a' }] } } },
+    { type: 'turn/end', seq: 4, time: T0 + 60000, data: { turn: 1, reason: { kind: 'aborted' } } },
+    // 第二轮没有 turn/end
+    { type: 'turn/start', seq: 5, time: T0 + 70000, data: { turn: 2 } },
+    { type: 'user/message', seq: 6, time: T0 + 70000, data: { role: 'user', id: 'u2', content: [{ type: 'text', text: 'q2' }], source: { kind: 'user' } } },
+  ]
+  const model = project(events)
+  assert.equal(model.turns[0]?.status, 'closed')
+  assert.equal(model.turns[0]?.endReason, 'aborted')
+  assert.equal(model.turns[0]?.endedAt, T0 + 60000)
+  assert.equal(model.turns[1]?.status, 'open')
+})
+
+test('没等到结果的工具不渲染（对齐 DSH 运行中的 hidden）', () => {
+  const events = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: 'q' }], source: { kind: 'user' } } },
+    // 有结果的调用
+    { type: 'tool/call', seq: 3, time: T0 + 1, data: { turn: 1, step: 1, callId: 'c1', name: 'bash', arguments: '{}' } },
+    { type: 'tool/result', seq: 4, time: T0 + 2, data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'OK' }] } } },
+    // 没有结果的调用：会话在这里被截断
+    { type: 'tool/call', seq: 5, time: T0 + 3, data: { turn: 1, step: 2, callId: 'c2', name: 'read', arguments: '{"file_path":"/x"}' } },
+  ]
+  const model = project(events)
+  const tools = [...iterBlocks(model)].filter((b) => b.kind === 'tool')
+  assert.equal(tools.length, 1, '只保留有结果的调用')
+  assert.ok(tools[0]?.kind === 'tool' && tools[0].name === 'bash')
+  assert.equal(model.dropped.pendingToolCalls, 1, '丢弃数量要记账')
+})
+
+// ---- ask_user_question：问答结构化 --------------------------------------
+
+const askEvents = () => [
+  { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+  { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '接着做' }], source: { kind: 'user' } } },
+  {
+    type: 'tool/call', seq: 3, time: T0 + 1,
+    data: {
+      turn: 1, step: 1, callId: 'q1', name: 'ask_user_question',
+      arguments: JSON.stringify({
+        questions: [
+          {
+            id: 'mode', header: '模式', question: '选哪种？',
+            options: [
+              { label: '激进方案', description: '改动大' },
+              { label: '保守方案', description: '只修 bug' },
+            ],
+          },
+          { id: 'extra', question: '还有别的吗？', options: [{ label: '没有' }] },
+        ],
+      }),
+    },
+  },
+  {
+    type: 'tool/result', seq: 4, time: T0 + 2,
+    data: {
+      turn: 1, step: 1,
+      message: {
+        role: 'tool', toolCallId: 'q1',
+        content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: 'mode', selected: ['保守方案'] }] }) }],
+      },
+    },
+  },
+  { type: 'assistant/message', seq: 5, time: T0 + 3, data: { turn: 1, step: 2, message: { role: 'assistant', content: [{ type: 'text', text: '好，走保守方案' }] } } },
+  { type: 'turn/end', seq: 6, time: T0 + 60000, data: { turn: 1 } },
+]
+
+test('ask_user_question 解析出结构化的问题与回答', () => {
+  const model = project(askEvents())
+  const tools = [...iterBlocks(model)].filter((b) => b.kind === 'tool')
+  assert.equal(tools.length, 1)
+  const ask = tools[0]
+  assert.ok(ask?.kind === 'tool')
+  assert.equal(ask.questions?.length, 2, '应解析出两个问题')
+  assert.equal(ask.questions?.[0]?.header, '模式')
+  assert.equal(ask.questions?.[0]?.options?.length, 2)
+  assert.equal(ask.answers?.length, 1, '只回答了第一个问题')
+  assert.deepEqual(ask.answers?.[0]?.selected, ['保守方案'])
+})
