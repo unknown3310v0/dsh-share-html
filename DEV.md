@@ -71,7 +71,7 @@ npm run dev        # 改完，测试全绿是硬门槛
 | 改动性质 | 版本 |
 |---|---|
 | 改内部结构、修 typo、加注释、补测试 | **不发版**，只 commit |
-| 修 bug、小改动 | patch（`0.5.1`） |
+| 修 bug、小改动 | patch（`0.5.2`） |
 | 新功能、行为变化 | minor（`0.6.0`） |
 | 折叠/归轮逻辑重做（用户能感知的形态变化） | 可以一步到位切 `1.0.0` |
 
@@ -83,7 +83,7 @@ npm run dev        # 改完，测试全绿是硬门槛
 
 ```bash
 # 1. 插件切回 npm 版本
-dsh plugin --profile web add dsh-share-html@0.5.1
+dsh plugin --profile web add dsh-share-html@0.6.0
 
 # 2. 配置回滚（去掉刚加的 hmr 段）
 cp ~/.dsh/profiles/web/cordis.patch.yml.bak-hmr-20261202-170333 \

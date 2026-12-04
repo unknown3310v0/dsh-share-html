@@ -2,7 +2,7 @@
 
 > 把 DSH 的一次对话导出成**单个 HTML 文件**，双击就能打开，观感与原会话一致。
 >
-> 适用版本：DSH `>= 0.2.0 < 0.3.0` ｜ 当前插件版本：`0.5.1`
+> 适用版本：DSH `>= 0.2.0 < 0.3.0` ｜ 当前插件版本：`0.6.0`
 
 ---
 
@@ -148,7 +148,7 @@ dsh plugin --profile web add dsh-share-html \
 
 ### 方式三：离线包（无内网 npm 权限时）
 
-向插件维护者索取 `dsh-share-html-0.5.1.tgz`，或从 GitHub Release 下载：
+向插件维护者索取 `dsh-share-html-0.6.0.tgz`，或从 GitHub Release 下载：
 
 ```
 https://github.com/unknown3310v0/dsh-share-html/releases
@@ -157,7 +157,7 @@ https://github.com/unknown3310v0/dsh-share-html/releases
 然后本地安装：
 
 ```bash
-dsh plugin --profile web add /path/to/dsh-share-html-0.5.1.tgz
+dsh plugin --profile web add /path/to/dsh-share-html-0.6.0.tgz
 ```
 
 ---
