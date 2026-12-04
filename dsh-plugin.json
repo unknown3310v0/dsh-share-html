@@ -1,0 +1,51 @@
+{
+  "schema": "dsh-plugin/1",
+  "name": "dsh-share-html",
+  "version": "0.6.0",
+
+  "manifest": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web" },
+    "engines": { "dsh": ">=0.2.0 <0.3.0" }
+  },
+
+  "host": {
+    "entry": "./lib/index.js",
+    "inject": ["sessionQuery", "connection"],
+    "facets": {
+      "sessionQuery": { "access": "read", "scope": "current-session" },
+      "connection": { "access": "register", "scope": "http-route" }
+    }
+  },
+
+  "client": {
+    "entry": "./lib/client.js",
+    "slots": ["conversation.session.header.actions"],
+    "assets": "inline"
+  },
+
+  "permissions": {
+    "filesystem": { "read": ["<dsh-profiles>/sessions/**"], "write": [] },
+    "network": { "outbound": "none" },
+    "process": { "spawn": false },
+    "credentials": { "read": [] }
+  },
+
+  "disclosure": {
+    "telemetry": false,
+    "cloudDependency": false,
+    "dataEgress": false,
+    "apiKeyStorage": false,
+    "networkRequests": "none",
+    "note": "导出的 HTML 零脚本、零外链、零网络请求；插件运行时除读取本机会话日志外不发起任何请求。"
+  },
+
+  "install": {
+    "source": "npm",
+    "spec": "dsh-share-html@0.6.0",
+    "profiles": ["web"],
+    "requiresBuildApproval": false,
+    "requiresRestart": true,
+    "manualSteps": false
+  }
+}
