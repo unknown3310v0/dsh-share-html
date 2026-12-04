@@ -36,6 +36,12 @@
 
 只读动作不需要确认：`npm view`、`git log`、`curl registry`、`npm pack`、`npm run build/test`。
 
+### 0.3 建完 GitHub Release 就不再往 main 加提交
+
+`release.sh` 把 tag 打在当时的 HEAD 上，发版之后再补提交会让 tag 看起来落后，
+补个说明就得 force-push 改历史（v0.7.0 已经踩过一次，见 §3.3b）。
+想改发版说明就改 `.out/RELEASE.md` 重跑 `release.sh --notes-file`，不动历史。
+
 ---
 
 ## 1. 提交规范（Conventional Commits + 中文标题）
@@ -202,6 +208,30 @@ grep -rn "0\.[0-9]\.0" README.md INSTALL.md PUBLISHING.md | grep -v minimumRelea
 - GitHub Release 同理：`gh release create` 刚返回时，`releases/download/` 的下载链接可能 404 约一分钟（`07188f6` 修的就是它）。
   脚本里带重试，手工验证时也请重试。
 
+### 3.3b tag 打在 HEAD 上：发版之后不要再往 main 加提交
+
+- **现象**（v0.7.0 实际踩到）：`release.sh` 建完 tag 之后，又想补一条文档提交说明变更，
+  结果发现 tag 指向的是那条新提交，改它就等于改 tag —— 只能 `--force-with-lease` 重推，还得
+  `--allow-empty` 才保得住内容不变。纯属自找的麻烦。
+- **根因**：`release.sh` 里 `git tag -a "$TAG"` 打的是**当时的 HEAD**，不是 `release:` 提交本身。
+  所以「Release 之后再加的任何提交」都会让 tag 看起来落后，补说明的冲动一起就要动历史。
+- **做法**（按优先级）：
+  1. **建 Release 之后就别再往 main 上加提交**。要发的写完再跑发版；
+  2. 只是想改发版说明 → 改 `.out/RELEASE.md` 再 `./scripts/release.sh --notes-file .out/RELEASE.md`
+     （脚本检测到 tag 已存在会跳过建 tag，只更新 Release 正文），**不动历史**；
+  3. 补历史的说明 → 加一条新提交，别 amend。`git log --grep` 一样能搜到；
+  4. 万不得已要 amend 已发版的内容 → 那条提交必须是**空提交**（`--allow-empty`），
+     用 `--force-with-lease` 推，推完立刻核对 `git rev-parse --short v<ver>^{commit}` 与
+     `git ls-remote --tags origin` 是否一致。
+- **顺带**：`release.sh` 只上传带版本号的资产（`dsh-share-html-<ver>.tgz`），**不会**上传版本无关的
+  `dsh-share-html.tgz`。而 README 和市场条目用的是 `releases/latest/download/dsh-share-html.tgz` ——
+  漏传就会 404。发版后务必补：
+  ```bash
+  cp dsh-share-html-<ver>.tgz .out/dsh-share-html.tgz
+  ./.tools/gh release upload v<ver> .out/dsh-share-html.tgz --clobber
+  # 等 CDN 传播（实测约 45–60 秒）再验，200 且与 npm tarball 逐字节一致才算过
+  ```
+
 ### 3.4 README 改了不等于 npm 页面上改了
 
 - **现象**：改完 README 推 GitHub，npmjs.com 的包页面还是旧 README。
@@ -273,6 +303,8 @@ grep -rn "0\.[0-9]\.0" README.md INSTALL.md PUBLISHING.md | grep -v minimumRelea
 - [ ] `npm view dsh-share-html version` 等于新版本
 - [ ] 下载的 tarball sha256 与本地 `npm pack` 一致（`publish-npm.sh` 自动比）
 - [ ] `release.sh` 建出的 Release 资产能下载，且文件名不带版本号的稳定链接可用
+      （**多半 404**，见 §3.3b：要手工补传 `dsh-share-html.tgz`）
+- [ ] `git rev-parse --short v<ver>^{commit}` 与 `git ls-remote --tags origin` 一致（tag 没漂）
 - [ ] README / INSTALL 里写死的版本号已同步
 - [ ] 安装命令带 `--config.minimumReleaseAge=0`
 - [ ] 若改了 `inject` / 网络行为 → `dsh-plugin.json` 已同步

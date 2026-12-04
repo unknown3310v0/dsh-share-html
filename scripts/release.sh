@@ -242,6 +242,23 @@ else
   echo "    资产已上传"
 fi
 
+# ---------- 上传版本无关的稳定别名 ----------
+# README 和市场条目用的是 releases/latest/download/dsh-share-html.tgz —— 不带版本号，
+# 这样发新版不用改文档、链接也不会烂。只传带版本号的资产会让那个链接 404
+# （v0.7.0 踩过一次）。别名与版本化资产同源同字节，只是换个名字。
+ALIAS="$NAME.tgz"
+echo "==> 上传稳定别名 $ALIAS"
+mkdir -p .out
+cp "$TGZ" ".out/$ALIAS"
+if [ -n "$GH" ]; then
+  "$GH" release upload "$TAG" ".out/$ALIAS" --repo "$REPO" --clobber
+else
+  curl -sf -X POST "$UPLOAD?name=$ALIAS" \
+    -H "Authorization: Bearer $GITHUB_TOKEN" \
+    -H "Content-Type: application/gzip" \
+    --data-binary "@.out/$ALIAS" >/dev/null
+fi
+
 # ---------- 校验 ----------
 echo
 echo "==> 校验（必须 200 且字节与本地一致）"
@@ -256,6 +273,22 @@ for i in $(seq 1 18); do
   sleep 10
 done
 test "$CODE" = "200" || { echo "!! 资产下载不到（已重试 18 次），别当发布成功"; exit 1; }
+
+# 稳定别名要单独验：它走 /releases/latest/ 这条路径，传播通常比版本化的慢
+ALIAS_URL="https://github.com/$REPO/releases/latest/download/$ALIAS"
+ACODE=000
+for i in $(seq 1 12); do
+  ACODE=$(curl -sL -o /dev/null -w "%{http_code}" "$ALIAS_URL")
+  [ "$ACODE" = "200" ] && break
+  echo "    $ALIAS HTTP $ACODE —— 等 latest 指针就位，10 秒后重试（$i/12）"
+  sleep 10
+done
+if [ "$ACODE" != "200" ]; then
+  echo "!! 稳定别名下载不到：$ALIAS_URL"
+  echo "   README 里那条安装命令会 404，必须补上传再继续"
+  exit 1
+fi
+echo "    $ALIAS HTTP 200"
 
 curl -sfL -o "$TGZ.download" "$URL"
 DL_SHA=$(sha256sum "$TGZ.download" | cut -d' ' -f1)
