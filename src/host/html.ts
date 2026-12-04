@@ -9,7 +9,7 @@
  * - 所有文本走 `esc()`；模型输出永远进不了标签位置。
  */
 
-import type { Block, Message, SessionModel, ToolCallBlock } from './model.ts'
+import type { Block, EmbeddedImage, Message, SessionModel, ToolCallBlock } from './model.ts'
 import { renderMarkdown, esc, safeHref } from './md.ts'
 import { themeCss } from './theme.ts'
 import { THEME_VERSION } from './tokens.generated.ts'
@@ -112,9 +112,14 @@ export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderRe
       const deliverableBlocks = msg.blocks.filter(
         (b): b is Extract<Block, { kind: 'deliverables' }> => b.kind === 'deliverables',
       )
+      // 助手侧的图片：AI 的产出，不是「过程」。单独成行，不受折叠控制，
+      // 否则读者收起过程就看不到 AI 画的图了。
+      const assistantImages = msg.blocks.filter(
+        (b): b is Extract<Block, { kind: 'images' }> => b.kind === 'images' && b.images.length > 0,
+      )
       const others = msg.blocks.filter(
         (b) => b.kind !== 'text' && b.kind !== 'reasoning' && b.kind !== 'tool'
-          && b.kind !== 'changes' && b.kind !== 'deliverables',
+          && b.kind !== 'changes' && b.kind !== 'deliverables' && b.kind !== 'images',
       )
 
       // 提问是对话内容而非过程：单独成行，连对话档也要保留
@@ -141,6 +146,12 @@ export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderRe
       } else if (isAnswer) {
         // 最终答案里只有思考、没有正文：也算一次收口
         flushRun()
+      }
+
+      // 助手图片：作为永远可见的行输出（与最终答案同级）
+      for (const ib of assistantImages) {
+        flushRun()
+        rows.push({ kind: 'answer', html: renderBlock(ib) })
       }
 
       // 改动摘要与交付卡片：收集起来，稍后统一追加到轮末
@@ -425,18 +436,26 @@ function formatDuration(ms: number): Array<{ text: string; numeric: boolean }> {
 
 function renderUserMessage(msg: Message): string {
   const parts: string[] = []
-  const fileBlocks = msg.blocks.filter((b) => b.kind === 'files')
   const textBlocks = msg.blocks.filter((b) => b.kind === 'text')
+  const fileBlocks = msg.blocks.filter((b) => b.kind === 'files')
+  const imageBlocks = msg.blocks.filter((b) => b.kind === 'images')
 
-  for (const block of fileBlocks) {
-    if (block.kind === 'files') parts.push(renderFiles(block.files))
-  }
   for (const block of textBlocks) {
     if (block.kind === 'text') {
       // 用户消息里的文字按纯文本处理：保留换行，不解析 Markdown
       // （与 DSH 一致：用户输入原样显示，避免把用户的 `<` 当排版意图）
       parts.push(`<div class="bubble">${esc(block.md)}</div>`)
     }
+  }
+  // 图片与附件卡片贴在气泡下方（对齐 DSH：附图跟在文字后面）
+  for (const block of imageBlocks) {
+    if (block.kind === 'images') {
+      const html = renderImages(block.images)
+      if (html) parts.push(`<div class="user-media">${html}</div>`)
+    }
+  }
+  for (const block of fileBlocks) {
+    if (block.kind === 'files') parts.push(renderFiles(block.files))
   }
   return `<article class="msg" data-role="user">\n${parts.join('\n')}\n</article>`
 }
@@ -479,6 +498,8 @@ function renderBlock(block: Block): string {
       return renderChanges(block)
     case 'deliverables':
       return renderDeliverables(block)
+    case 'images':
+      return renderImages(block.images)
   }
 }
 
@@ -536,10 +557,14 @@ function renderTool(block: ToolCallBlock): string {
   }
 
   const stateText = block.status === 'error' ? '失败' : block.status === 'pending' ? '未完成' : ''
+  // 工具结果里的图片（如 read_image 的截图）：缩略图直接展开在结果下面，
+  // 不必再点一次工具行 —— 读者要看的往往就是这张图。
+  const imageHtml = block.resultImageData?.length ? renderImages(block.resultImageData) : ''
   return `<details class="process" data-kind="tool" data-tool="${esc(block.name)}">
 <summary><span class="sum-name">${esc(block.name)}</span><span class="sum-dot"></span><span class="sum-text">${esc(summaryText)}</span>${stateText ? `<span class="sum-state" data-status="${esc(block.status)}">${esc(stateText)}</span>` : ''}</summary>
 <div class="process-body">
 ${body.join('\n')}
+${imageHtml}
 </div>
 </details>`
 }
@@ -679,23 +704,77 @@ function renderFiles(files: Extract<Block, { kind: 'files' }>['files']): string 
  * 交互仍然零脚本。文件多时不是靠 JS 折叠，而是一次全渲染（DSH 的 maxFiles 已封顶）。
  */
 /**
+ * 图片缩略图 + 点击放大。
+ *
+ * 缩略图在消息里展示；点击后由 CSS :target 把对应的放大层推到屏幕中央 ——
+ * 与 diff 抽屉同一套零 JS 思路。
+ */
+function renderImages(images: EmbeddedImage[]): string {
+  if (!images.length) return ''
+  const ids: string[] = []
+  const thumbs = images
+    .map((img) => {
+      const id = nextImageId()
+      ids.push(id)
+      const ratio = img.width > 0 ? img.height / img.width : 1
+      const w = img.width
+      const h = Math.max(1, Math.round(w * ratio))
+      const alt = img.name ? esc(img.name) : '图片'
+      return `<a class="img-thumb" href="#${id}" title="${alt}"><img src="${img.thumb}" width="${w}" height="${h}" alt="${alt}" loading="lazy"></a>`
+    })
+    .join('\n')
+
+  const lightboxes = images
+    .map((img, index) => {
+      const src = img.full ?? img.thumb
+      const label = img.name ? esc(img.name) : `图片 ${String(index + 1)}`
+      return `<div class="img-lightbox" id="${ids[index]}"><a class="lb-close" href="#img-closed" aria-label="关闭">×</a><img src="${src}" alt="${label}"><div class="lb-caption">${label}</div></div>`
+    })
+    .join('\n')
+
+  return `<div class="images">\n${thumbs}\n</div>\n${lightboxes}`
+}
+
+/** 全局图片序号，保证同一产物里 id 唯一。 */
+let imageCounter = 0
+function nextImageId(): string {
+  imageCounter += 1
+  return `img-${String(imageCounter)}`
+}
+
+/**
  * 交付文件卡片 —— 对齐 DSH 的 PresentedFileCard。
  *
  * AI 主动交付的产物：文件名 + 一句说明。DSH 里卡片可点开右侧预览；
  * 静态产物没有文件内容，所以做成不可点的静态卡片。
  */
 function renderDeliverables(block: Extract<Block, { kind: 'deliverables' }>): string {
+  const lightboxes: string[] = []
   const cards = block.files
     .map((f) => {
       const name = basename(f.path)
       const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toUpperCase().slice(0, 8) : 'FILE'
       const desc = f.description ? `<span class="dl-desc">${esc(f.description)}</span>` : ''
-      return `<div class="dl-card" title="${esc(f.path)}"><span class="dl-icon">${esc(ext)}</span><span class="dl-body"><span class="dl-name">${esc(name)}</span>${desc}</span></div>`
+      const missing = f.imageMissing ? `<span class="dl-missing">${esc(f.imageMissing)}</span>` : ''
+      const body = `<span class="dl-body"><span class="dl-name">${esc(name)}</span>${desc}${missing}</span>`
+
+      // 图片类交付：卡片左侧显示缩略图，整张卡可点开大图
+      if (f.image) {
+        const id = nextImageId()
+        lightboxes.push(
+          `<div class="img-lightbox" id="${esc(id)}"><a class="lb-close" href="#img-closed" aria-label="关闭">×</a><img src="${f.image.full ?? f.image.thumb}" alt="${esc(name)}"><div class="lb-caption">${esc(name)}</div></div>`,
+        )
+        return `<a class="dl-card dl-card-image" href="#${esc(id)}" title="${esc(f.path)}"><span class="dl-thumb"><img src="${f.image.thumb}" alt="${esc(name)}" loading="lazy"></span>${body}</a>`
+      }
+
+      return `<div class="dl-card" title="${esc(f.path)}"><span class="dl-icon">${esc(ext)}</span>${body}</div>`
     })
     .join('\n')
+
   return `<div class="deliverables">
 ${cards}
-</div>`
+</div>
+${lightboxes.join('\n')}`
 }
 
 function renderChanges(block: Extract<Block, { kind: 'changes' }>): string {

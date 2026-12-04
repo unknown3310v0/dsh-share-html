@@ -387,3 +387,24 @@ test('ask_user_question 解析出结构化的问题与回答', () => {
   assert.equal(ask.answers?.length, 1, '只回答了第一个问题')
   assert.deepEqual(ask.answers?.[0]?.selected, ['保守方案'])
 })
+
+// ---- 图片映射的类型防御 ------------------------------------------------
+
+test('images 传成数组时不崩溃（只退化为无图）', () => {
+  const events = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', source: { kind: 'user' }, content: [
+      { type: 'image', attachment: { attachmentId: 'sha256:aa', mediaType: 'image/png', width: 800, height: 600, bytes: 1000 } },
+      { type: 'text', text: '看图' },
+    ] } },
+    { type: 'turn/end', seq: 3, time: T0 + 1000, data: { turn: 1 } },
+  ]
+  // 曾经把数组当 Map 传进来，导致 imageMap.get() 抛 TypeError，整次导出失败
+  const arr = [{ key: 'sha256:aa', thumb: 'data:image/png;base64,AA', width: 320, height: 240, thumbBytes: 10 }]
+  const model = project(events, { images: arr as unknown as ReadonlyMap<string, never> })
+  assert.ok(model.turns.length === 1, '不应抛错')
+  const blocks = [...iterBlocks(model)]
+  assert.equal(blocks.some((b) => b.kind === 'images'), false, '非 Map 输入应退化为无图')
+  // 元信息卡片仍保留，内容不丢
+  assert.ok(blocks.some((b) => b.kind === 'files'), '应保留 IMG 元信息卡片')
+})

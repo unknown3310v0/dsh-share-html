@@ -201,14 +201,23 @@ function redactBlock(block: Block, options: RedactOptions, hits: Hits): Block {
         kind: 'files',
         files: block.files.map((f) => ({ ...f, name: redactText(f.name, options, hits) })),
       }
-    case 'deliverables':
-      // 交付卡片：路径与说明都可能含敏感信息，一并脱敏
+    case 'images':
+      // data URI 是图片字节，不脱敏；只脱敏文件名
       return {
         ...block,
-        files: block.files.map((f) => ({
-          path: redactText(f.path, options, hits),
-          ...(f.description !== undefined ? { description: redactText(f.description, options, hits) } : {}),
-        })),
+        images: block.images.map((img) => (img.name === undefined ? img : { ...img, name: redactText(img.name, options, hits) })),
+      }
+    case 'deliverables':
+      // 交付卡片：路径与说明都可能含敏感信息，一并脱敏。
+      // 注意用 spread 保留 image / imageMissing —— 逐字段重建会让
+      // 图片数据在这里静默丢失（这个坑已经踩过多次）。
+      return {
+        ...block,
+        files: block.files.map((f) => {
+          const next = { ...f, path: redactText(f.path, options, hits) }
+          if (f.description !== undefined) next.description = redactText(f.description, options, hits)
+          return next
+        }),
       }
     case 'changes':
       // display 里可能带绝对路径或家目录路径（DSH 对工作目录之外的文件就是这样给），

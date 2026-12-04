@@ -23,7 +23,9 @@ import {
   type Block,
   type ChangesBlock,
   type DroppedCounts,
+  type EmbeddedImage,
   type FileMeta,
+  type ImageRef,
   type Message,
   type RetrievalItem,
   type Role,
@@ -52,6 +54,21 @@ export interface ProjectOptions {
    * 取不到就没有这个键——此时整块不渲染（而不是渲染成「未改动」）。
    */
   changes?: ReadonlyMap<number, ChangesBlock>
+  /**
+   * 已内嵌的图片，按 attachmentId 索引。
+   *
+   * 由 Host 侧在导出前抓取（见 session.ts 的 collectImages），
+   * project 只负责把它们挂到对应的块上 —— 投影本身仍是纯函数。
+   */
+  images?: ReadonlyMap<string, EmbeddedImage>
+  /**
+   * 交付文件的图片，按文件路径索引。
+   *
+   * 与 images 分开是因为来源不同：images 来自会话里的附件引用，
+   * 这个来自导出时对磁盘文件的读取（见 session.ts 的 attachDeliverableImages）。
+   * 同样是 Map —— 传数组会被类型防御挡下并退化为无图。
+   */
+  deliverableImages?: ReadonlyMap<string, EmbeddedImage>
 }
 
 const DEFAULT_TITLE = 'Untitled session'
@@ -200,6 +217,10 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
         const text = partsToText(msg.content)
         const isError = msg.isError === true || asRecord(data)?.isError === true
         applyResult(block, text, isError, options.maxToolResultChars)
+        // 工具结果里的图片（如 read_image 的截图）：记下引用，导出时抓缩略图。
+        // 它们来自 AI 的产出，读者需要看到实际画面。
+        const resultImages = extractImages(msg.content)
+        if (resultImages.length) block.resultImages = resultImages
         // ask_user_question 的回答：从结果 JSON 里取 answers
         if (block.questions?.length) {
           const answers = parseAskedAnswers(text)
@@ -314,6 +335,65 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
     turn.answerStep = latestAnswerStep(turn)
   }
 
+  // 把已内嵌的图片挂到对应的块上。
+  // 找不到对应图片（Host 拿不到附件）的引用直接丢掉，不留空卡片。
+  // 防御：images 必须是 Map；传成数组/对象（如 JSON 往返后）时退回「没有图片」，
+  // 而不是在 imageMap.get() 处抛 TypeError 让整次导出失败。
+  const rawImages: unknown = options.images
+  const imageMap = rawImages instanceof Map ? (rawImages as ReadonlyMap<string, EmbeddedImage>) : undefined
+  const lookup = (ref: ImageRef | undefined): EmbeddedImage | undefined =>
+    ref === undefined ? undefined : imageMap?.get(ref.attachmentId)
+
+  // 交付图片回填：按文件路径把磁盘读到的缩略图挂到对应卡片上
+  const rawDeliverable: unknown = options.deliverableImages
+  const deliverableMap = rawDeliverable instanceof Map
+    ? (rawDeliverable as ReadonlyMap<string, EmbeddedImage>)
+    : undefined
+
+  for (const turn of turns) {
+    if (turn.user) {
+      // 用户消息：图片从文件卡片里摘出来，单独成为一个图片块放在卡片之后
+      const userImages: EmbeddedImage[] = []
+      const keptBlocks: Block[] = []
+      for (const block of turn.user.blocks) {
+        if (block.kind !== 'files') {
+          keptBlocks.push(block)
+          continue
+        }
+        const kept: FileMeta[] = []
+        for (const f of block.files) {
+          const img = lookup(f.image)
+          if (img) userImages.push({ ...img, ...(f.name ? { name: f.name } : {}) })
+          else kept.push(f)
+        }
+        if (kept.length) keptBlocks.push({ kind: 'files', files: kept })
+      }
+      if (userImages.length) keptBlocks.push({ kind: 'images', images: userImages })
+      turn.user.blocks = keptBlocks
+    }
+
+    for (const msg of turn.assistants) {
+      for (const block of msg.blocks) {
+        if (block.kind === 'tool' && block.resultImages?.length) {
+          const imgs = block.resultImages.map(lookup).filter((i): i is EmbeddedImage => i !== undefined)
+          if (imgs.length) block.resultImageData = imgs
+        }
+        if (block.kind === 'deliverables' && deliverableMap) {
+          for (const file of block.files) {
+            const img = deliverableMap.get(file.path)
+            if (img) file.image = img
+          }
+        }
+        // 助手内容里的图片：把占位块换成真正的图片块
+        if (block.kind === 'images') {
+          const refs = (block as unknown as { imageRefs?: ImageRef[] }).imageRefs ?? []
+          const imgs = refs.map(lookup).filter((i): i is EmbeddedImage => i !== undefined)
+          if (imgs.length) block.images = imgs
+        }
+      }
+    }
+  }
+
   const model: SessionModel = {
     id: sessionId ?? '',
     title: options.title?.trim() || sessionTitle || DEFAULT_TITLE,
@@ -345,8 +425,8 @@ function projectUserMessage(msg: RawMessage, at: number | undefined, dropped: Dr
           break
         }
         case 'image': {
-          // 硬约束：附件字节不外带。图片在 v1 里只留一条元信息占位。
           // 真实结构：{ type: 'image', attachment: { attachmentId, mediaType, bytes, width, height, name? } }
+          // 字节本身不外带，但保留 durable 引用 —— Host 侧据此在导出时抓缩略图。
           dropped.attachmentBytes += 1
           const a = asRecord(p.attachment)
           const meta: FileMeta = {
@@ -355,6 +435,8 @@ function projectUserMessage(msg: RawMessage, at: number | undefined, dropped: Dr
           }
           const bytes = asNumber(a?.bytes) ?? asNumber(p.bytes) ?? asNumber(p.size)
           if (bytes !== undefined) meta.bytes = bytes
+          const image = asImageRef(a)
+          if (image) meta.image = image
           files.push(meta)
           break
         }
@@ -417,7 +499,13 @@ function collectAssistantBlocks(msg: RawMessage, target: Message, dropped: Dropp
         break
       }
       case 'image': {
-        // 助手侧的图片在 v1 里不渲染（标题只承诺「不含外链」），但要计入统计。
+        // 助手消息里的图片（部分适配器会把它放在回复内容里）：
+        // 保留引用，导出时抓缩略图；字节不内联到模型。
+        const a = asRecord(p.attachment)
+        const image = asImageRef(a)
+        if (image) {
+          target.blocks.push({ kind: 'images', images: [], imageRefs: [image] } as unknown as Block)
+        }
         dropped.attachmentBytes += 1
         break
       }
@@ -458,6 +546,44 @@ function applyResult(block: ToolCallBlock, text: string, isError: boolean, maxCh
 }
 
 /** 消息 content 数组 → 纯文本（工具结果可能是多段）。 */
+/**
+ * 把会话里的图片附件结构解析成 ImageRef。
+ *
+ * 结构见 DSH 的 ImageAttachmentRef：
+ * `{ attachmentId, mediaType, bytes, width, height, name? }`
+ * 缺 attachmentId 或 mediaType 就不认 —— 没有它们取不到图。
+ */
+/** 从工具结果的 content 里取出所有图片引用。 */
+export function extractImages(content: unknown): ImageRef[] {
+  if (!Array.isArray(content)) return []
+  const out: ImageRef[] = []
+  for (const part of content) {
+    const rec = asRecord(part)
+    if (rec?.type !== 'image') continue
+    const ref = asImageRef(rec.attachment)
+    if (ref) out.push(ref)
+  }
+  return out
+}
+
+export function asImageRef(value: unknown): ImageRef | null {
+  const rec = asRecord(value)
+  if (!rec) return null
+  const attachmentId = asString(rec.attachmentId)
+  const mediaType = asString(rec.mediaType)
+  if (!attachmentId || !mediaType || !mediaType.startsWith('image/')) return null
+  const ref: ImageRef = { attachmentId, mediaType }
+  const bytes = asNumber(rec.bytes)
+  if (bytes !== undefined) ref.bytes = bytes
+  const width = asNumber(rec.width)
+  if (width !== undefined) ref.width = width
+  const height = asNumber(rec.height)
+  if (height !== undefined) ref.height = height
+  const name = asString(rec.name)
+  if (name) ref.name = name
+  return ref
+}
+
 export function partsToText(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''

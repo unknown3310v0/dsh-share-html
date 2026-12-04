@@ -771,6 +771,98 @@ details.turn-process:not([open]) + .turn-flow > .turn-run { display: none; }
   gap: 4px;
 }
 
+/* ---------- 图片缩略图与放大层 ---------- */
+
+/* 缩略图：320px 宽上限，保持比例，多图横排换行 */
+.images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 2px;
+}
+
+.img-thumb {
+  display: block;
+  max-width: 320px;
+  border: .5px solid var(--dsh-border-l2);
+  border-radius: var(--dsh-radius-md);
+  overflow: hidden;
+  line-height: 0;
+  transition: border-color 120ms ease;
+}
+
+.img-thumb:hover { border-color: var(--dsh-label-tertiary); }
+
+.img-thumb img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 320px;
+  object-fit: contain;
+}
+
+/*
+ * 放大层：默认不显示，:target 命中才铺满视口。
+ * 用 fixed + 半透明底，把全图居中；关闭按钮指向不存在的锚点让 :target 失配。
+ */
+.img-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 32px;
+  background: rgba(0, 0, 0, .82);
+}
+
+.img-lightbox:target { display: flex; }
+
+.img-lightbox img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--dsh-radius-sm);
+  box-shadow: 0 8px 40px rgba(0, 0, 0, .5);
+}
+
+.lb-close {
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .12);
+  color: #fff;
+  font-size: 24px;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.lb-close:hover { background: rgba(255, 255, 255, .24); }
+
+.lb-caption {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 80vw;
+  overflow: hidden;
+  color: rgba(255, 255, 255, .75);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media print {
+  .img-lightbox { display: none !important; }
+}
+
 /* ---------- 交付文件卡片（deliverables/presented） ---------- */
 
 .deliverables {
@@ -826,6 +918,41 @@ details.turn-process:not([open]) + .turn-flow > .turn-run { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--dsh-label-tertiary);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+/* 图片类交付：整张卡片可点，左侧换成缩略图 */
+.dl-card-image {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+
+.dl-card-image:hover { border-color: var(--dsh-label-tertiary); }
+
+.dl-thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border: .5px solid var(--dsh-border-l1);
+  border-radius: 10px;
+  background: var(--dsh-markdown-tag);
+}
+
+.dl-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 图片读不到时的说明（文件已删除/过大） */
+.dl-missing {
+  color: var(--dsh-state-warn-primary);
   font-size: 10px;
   line-height: 16px;
 }

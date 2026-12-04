@@ -23,6 +23,52 @@ export interface FileMeta {
   type: string
   /** 字节数；取不到时缺省 */
   bytes?: number
+  /** 图片附件的 durable 引用；只有图片才有 */
+  image?: ImageRef
+}
+
+/** 图片附件的 durable 引用（对齐 DSH 的 ImageAttachmentRef，只保留用到的字段）。 */
+export interface ImageRef {
+  /** 内容哈希形式的存储标识，如 `sha256:df02ef25…` */
+  attachmentId: string
+  /** 如 `image/png` */
+  mediaType: string
+  /** 编码后字节数 */
+  bytes?: number
+  /** 原始宽高（像素） */
+  width?: number
+  height?: number
+  /** 显示名（DSH 已剥离本地路径） */
+  name?: string
+}
+
+/**
+ * 已内嵌进产物的图片。
+ *
+ * 缩略图与全图都是 data URI —— 产物必须自包含、零外链。
+ * 缩略图用于消息里展示，全图用于点击放大。
+ */
+export interface EmbeddedImage {
+  /**
+   * 对应的附件标识（attachmentId）。
+   *
+   * 收集与渲染是两趟：Host 抓图时还不知道哪张挂在哪条消息上，
+   * 所以带上这个键，project 时按它回填。
+   */
+  key?: string
+  /** `data:image/png;base64,…` 形式的缩略图（宽 ≤ 320px） */
+  thumb: string
+  /** 全图 data URI；体积超预算时为 undefined（只给缩略图） */
+  full?: string
+  /** 缩略图显示尺寸（用于占位，避免加载时跳动） */
+  width: number
+  height: number
+  /** 缩略图字节数 */
+  thumbBytes: number
+  /** 全图字节数（未内嵌时为 0） */
+  fullBytes?: number
+  /** 文件名，用于放大时显示标题 */
+  name?: string
 }
 
 /** 助手正文。`md` 是原始 Markdown 文本，渲染推迟到 M5。 */
@@ -104,6 +150,10 @@ export interface ToolCallBlock {
   questions?: AskedQuestion[]
   /** 用户的回答；设了 `questions` 但没有它就表示尚未回答 */
   answers?: AskedAnswer[]
+  /** 结果里附带的图片引用（如 read_image 的截图） */
+  resultImages?: ImageRef[]
+  /** 已内嵌的图片（导出时由 Host 抓取后挂上） */
+  resultImageData?: EmbeddedImage[]
   status: ToolStatus
   /** 结果是否被 policy 截断；渲染时在页面上标注 */
   truncated?: boolean
@@ -210,11 +260,27 @@ export interface PresentedFile {
   path: string
   /** 面向读者的说明（如「同事/领导安装指引」） */
   description?: string
+  /**
+   * 图片类交付文件的缩略图与全图（data URI）。
+   *
+   * DSH 的 present 工具只记路径与说明，图是运行时从磁盘打开的。
+   * 静态产物没有磁盘访问能力，所以在导出时把图片读进来内嵌 ——
+   * 交付卡片因此也能点开看大图。
+   */
+  image?: EmbeddedImage
+  /** 图片读取失败的原因（文件已删除/过大/非图片），渲染时标注 */
+  imageMissing?: string
 }
 
 export interface DeliverablesBlock {
   kind: 'deliverables'
   files: PresentedFile[]
+}
+
+/** 一组已内嵌的图片（用户附件、助手产出的图片、工具返回的截图）。 */
+export interface ImagesBlock {
+  kind: 'images'
+  images: EmbeddedImage[]
 }
 
 export type Block =
@@ -226,6 +292,7 @@ export type Block =
   | FilesBlock
   | ChangesBlock
   | DeliverablesBlock
+  | ImagesBlock
 
 /** 一条消息。user 消息通常只有 text + files；assistant 消息可含任意过程块。 */
 export interface Message {

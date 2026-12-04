@@ -32,6 +32,8 @@ export interface RenderIncludeRequest {
   files?: boolean
   deepResearch?: boolean
   modelMeta?: boolean
+  /** 是否把图片（用户上传 / AI 产出 / 交付文件）内嵌成缩略图 */
+  images?: boolean
 }
 
 export interface RenderRequest {
@@ -88,7 +90,7 @@ function optionalCount(prefix: string, input: Record<string, unknown>, key: stri
 const INCLUDE_KEYS = [
   'reasoning', 'retrieval', 'toolCalls', 'toolResults',
   'toolArgumentChars', 'toolResultChars',
-  'files', 'deepResearch', 'modelMeta',
+  'files', 'deepResearch', 'modelMeta', 'images',
 ] as const
 
 const REQUEST_KEYS = [
@@ -149,6 +151,8 @@ export function parseRenderRequest(raw: unknown): RenderRequest {
     if (argChars !== undefined) include.toolArgumentChars = argChars
     const resChars = optionalCount('include', raw.include, 'toolResultChars', MAX_ARG_CHARS)
     if (resChars !== undefined) include.toolResultChars = resChars
+    const images = optionalBoolean('include', raw.include, 'images')
+    if (images !== undefined) include.images = images
     // fileBytes 是硬约束，客户端不该传；传了就被 rejectUnknown 挡掉
   }
 

@@ -37,6 +37,14 @@ export interface ShareInclude {
   /** 模型名与耗时 */
   modelMeta: boolean
   /**
+   * 是否内嵌图片缩略图。
+   *
+   * 内嵌会让产物变大（缩略图约 20-48KB/张，全图另算 2MB 总预算），
+   * 但读者能直接看到图 —— 比一个 `IMG` 文字标签有用得多。
+   * 关掉后退回元信息卡片。
+   */
+  images: boolean
+  /**
    * 只用「最终答案」那一行，丢掉中间回复。
    *
    * 对话档打开：读者要的是「最后说了什么」。
@@ -79,6 +87,7 @@ export function presetInclude(preset: Preset): ShareInclude {
         modelMeta: false,
         finalAnswerOnly: true,
         foldProcess: false,
+        images: true,
       }
     case 'process':
       return {
@@ -95,6 +104,7 @@ export function presetInclude(preset: Preset): ShareInclude {
         modelMeta: false,
         finalAnswerOnly: false,
         foldProcess: false,
+        images: true,
       }
     case 'full':
       return {
@@ -110,6 +120,7 @@ export function presetInclude(preset: Preset): ShareInclude {
         modelMeta: true,
         finalAnswerOnly: false,
         foldProcess: true,
+        images: true,
       }
   }
 }
@@ -229,6 +240,10 @@ function pruneBlock(block: Block, include: ShareInclude, stats: PolicyStats): Bl
       // 模型里本来也没有字节，这里不做任何裁剪。
       return { kind: 'files', files: block.files }
 
+    case 'images':
+      // 图片是内容而非过程：开关关掉就不渲染
+      return include.images ? block : null
+
     case 'deliverables':
       // 交付卡片是这次对话的产出，永远保留（与「文件列表」开关无关）
       return block
@@ -245,20 +260,13 @@ function pruneBlock(block: Block, include: ShareInclude, stats: PolicyStats): Bl
     case 'tool': {
       // ask_user_question 是对话的一部分，不是「过程」：用户在 DSH 里看到的就是
       // 一张问题卡片，所以即使关掉工具调用（对话档）也要保留它。
-      if (block.questions?.length) {
-        const out: ToolCallBlock = { kind: 'tool', name: block.name, status: block.status }
-        if (block.callId) out.callId = block.callId
-        out.questions = block.questions
-        if (block.answers) out.answers = block.answers
-        return out
-      }
+      // 用 spread 起底：questions / answers / resultImageData / resultImages
+      // 这些「附加字段」全部自动保留。逐字段重建会漏掉新加的字段，
+      // 这个坑在 questions、resultImageData 上各踩过一次。
+      const base: ToolCallBlock = { ...block }
+      if (block.questions?.length) return base
       if (!include.toolCalls) return null
-      const out: ToolCallBlock = { kind: 'tool', name: block.name, status: block.status }
-      if (block.callId) out.callId = block.callId
-      // 结构化问答要原样带过去：渲染层靠它决定走「问答卡片」还是普通工具行。
-      // 这是整块重建而非 spread，漏掉字段就会静默退回原始 JSON。
-      if (block.questions) out.questions = block.questions
-      if (block.answers) out.answers = block.answers
+      const out: ToolCallBlock = { ...base }
 
       if (block.args !== undefined) {
         const cut = clip(block.args, include.toolArgumentChars)

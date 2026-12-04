@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { project } from '../src/host/project.ts'
-import { applySharePolicy, shareOptions } from '../src/host/policy.ts'
+import { applySharePolicy, presetInclude, shareOptions } from '../src/host/policy.ts'
 import { redact } from '../src/host/redact.ts'
 import { exportSession } from '../src/host/index.ts'
 import { formatBytes, formatTime, renderHtml, shareFilename, slugify } from '../src/host/html.ts'
@@ -690,4 +690,134 @@ test('交付卡片与改动摘要排在文末（正文之后），不在折叠�
   const flowAt = main.indexOf('<div class="turn-flow">')
   assert.ok(flowAt > 0, '应渲染 turn-flow')
   assert.ok(flowAt < bodyAt && flowAt < cardAt && flowAt < changesAt, '全部内容都该在 turn-flow 内')
+})
+
+// ---- 图片缩略图与放大 ---------------------------------------------------
+
+const TINY_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+function imageEvents() {
+  return [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', source: { kind: 'user' }, content: [
+      { type: 'text', text: '看这张图' },
+      { type: 'image', attachment: { attachmentId: 'sha256:abc', mediaType: 'image/png', bytes: 5000, width: 848, height: 708, name: 'shot.png' } },
+    ] } },
+    { type: 'assistant/message', seq: 3, time: T0 + 1, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '看到了' }] } } },
+    { type: 'turn/end', seq: 4, time: T0 + 2000, data: { turn: 1 } },
+  ]
+}
+
+const embedded = () => new Map([['sha256:abc', {
+  thumb: TINY_URI, full: TINY_URI, width: 320, height: 267, thumbBytes: 5000, fullBytes: 5000, name: 'shot.png',
+}]])
+
+test('图片：内嵌后渲染缩略图与放大层', () => {
+  const model = project(imageEvents(), { images: embedded() })
+  const imgs = [...iterBlocks(model)].filter((b) => b.kind === 'images')
+  assert.equal(imgs.length, 1, '应产出 images 块')
+  assert.equal(imgs[0]?.kind === 'images' ? imgs[0].images.length : 0, 1)
+
+  const { html } = exportSession({ events: imageEvents(), preset: 'full', exportedAt: NOW, projectOptions: { images: embedded() } })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  assert.ok(main.includes('class="img-thumb"'), '应渲染缩略图')
+  assert.ok(main.includes(TINY_URI), '图片必须是内嵌 data URI（不能有外链）')
+  assert.equal((html.match(/class="img-lightbox"/g) ?? []).length, 1, '每张图一个放大层')
+  assert.ok(html.includes('href="#img-closed"'), '关闭链接应指向 #img-closed')
+})
+
+test('图片：拿不到内嵌数据时退回元信息卡片', () => {
+  // 不传 images 映射：模拟 Host 取不到附件
+  const { html } = exportSession({ events: imageEvents(), preset: 'full', exportedAt: NOW })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  assert.equal(main.includes('class="img-thumb"'), false, '没有数据就不该出缩略图')
+  assert.ok(main.includes('IMG'), '应退回 IMG 元信息卡片')
+})
+
+test('图片：images 开关关闭时不渲染', () => {
+  const { html } = exportSession({
+    events: imageEvents(), preset: 'full', exportedAt: NOW,
+    projectOptions: { images: embedded() },
+    options: { include: { ...presetInclude('full'), images: false } },
+  })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  assert.equal(main.includes('class="img-thumb"'), false, '开关关闭后不该有缩略图')
+  // data URI 也不能出现（别名无关，锁到实际字节）
+  assert.equal(main.includes('iVBORw0KGgo'), false, '关掉后不该内嵌任何图片字节')
+})
+
+test('图片：真实用户上传结构（image 在前、text 在后）能渲染缩略图', () => {
+  // 取自真实会话的 content 顺序：图片在前，文字在后
+  const events = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', source: { kind: 'user' }, content: [
+      { type: 'image', attachment: {
+        attachmentId: 'sha256:8d6077bb', mediaType: 'image/png', width: 1280, height: 1100, bytes: 124722, name: 'screenshot-export.png',
+      } },
+      { type: 'text', text: '这个图片内容是啥' },
+    ] } },
+    { type: 'assistant/message', seq: 3, time: T0 + 1, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '是截图' }] } } },
+    { type: 'turn/end', seq: 4, time: T0 + 2000, data: { turn: 1 } },
+  ]
+  const images = new Map([['sha256:8d6077bb', {
+    thumb: TINY_URI, full: TINY_URI, width: 320, height: 275, thumbBytes: 12000, fullBytes: 124722, name: 'screenshot-export.png',
+  }]])
+  const { html } = exportSession({ events, preset: 'full', exportedAt: NOW, projectOptions: { images } })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  assert.ok(main.includes('class="img-thumb"'), '真实结构的用户图片必须渲染缩略图')
+  assert.ok(main.includes('这个图片内容是啥'), '文字也要保留')
+  assert.ok(main.includes('screenshot-export.png'), '放大层应带文件名')
+})
+
+test('交付卡片：图片文件内嵌成缩略图且可点开', () => {
+  const events: Array<Record<string, unknown>> = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '出个报告' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 3, time: T0 + 1, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '好了' }] } } },
+    { type: 'deliverables/presented', seq: 4, time: T0 + 2, data: { turn: 1, files: [
+      { path: '/x/reports/DeepSearch-2026增长价值报告.png', description: '2026 五看增长价值报告（3200×1800 高清图）' },
+      { path: '/x/reports/report.md', description: '文字版报告' },
+    ] } },
+    { type: 'turn/end', seq: 5, time: T0 + 60000, data: { turn: 1 } },
+  ]
+  const model = project(events)
+  const blocks = [...iterBlocks(model)].filter((b) => b.kind === 'deliverables')
+  assert.equal(blocks.length, 1)
+  // 手工注入内嵌结果（真实环境由 Host 读盘产生）
+  if (blocks[0]?.kind === 'deliverables') {
+    blocks[0].files[0]!.image = { key: blocks[0].files[0]!.path, thumb: TINY_URI, full: TINY_URI, width: 320, height: 180, thumbBytes: 100 }
+  }
+  const out = renderHtml(model, {})
+  const main = out.html.slice(out.html.indexOf('<main>'), out.html.indexOf('</main>'))
+  assert.ok(main.includes('dl-card-image'), '图片交付应渲染成可点卡片')
+  assert.ok(main.includes('dl-thumb'), '应显示缩略图')
+  assert.ok(main.includes('DeepSearch-2026增长价值报告.png'), '文件名要在')
+  assert.ok(main.includes('2026 五看增长价值报告'), '说明要在')
+  // 非图片交付仍是普通卡片
+  assert.ok(/class="dl-card" title="[^"]*report\.md"/.test(main), '非图片走普通卡片')
+  // 放大层
+  assert.ok((out.html.match(/class="img-lightbox"/g) ?? []).length >= 1, '图片交付也要能点开')
+})
+
+test('交付图片：经 policy 与 redact 后 image 字段不丢', () => {
+  const events: Array<Record<string, unknown>> = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '出报告' }], source: { kind: 'user' } } },
+    { type: 'deliverables/presented', seq: 3, time: T0 + 1, data: { turn: 1, files: [
+      { path: '/x/报告.png', description: '增长价值报告' },
+    ] } },
+    { type: 'turn/end', seq: 4, time: T0 + 60000, data: { turn: 1 } },
+  ]
+  const img = { key: '/x/报告.png', thumb: TINY_URI, full: TINY_URI, width: 320, height: 180, thumbBytes: 100 }
+  // 完整链路：project 回填 → policy 裁剪 → redact → 渲染
+  const { html } = exportSession({
+    events, preset: 'full', exportedAt: NOW,
+    projectOptions: { deliverableImages: new Map([['/x/报告.png', img]]) },
+    redactOptions: { mode: 'mask', email: true, internalIp: true },
+  })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  // redact 曾用逐字段重建 files，把 image 丢掉了
+  assert.ok(main.includes('dl-card-image'), '交付图片卡片必须在 redact 后仍存在')
+  assert.ok(main.includes('dl-thumb'), '缩略图必须在')
+  assert.ok(main.includes(TINY_URI), '图片数据必须在')
 })
