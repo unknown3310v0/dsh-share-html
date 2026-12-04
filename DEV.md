@@ -64,7 +64,30 @@ npm run dev        # 改完，测试全绿是硬门槛
 4. `grep -c '<script' 导出文件.html` 结果为 `0`（离线承诺）
 5. 用一个**含定时任务**的会话导出 → 轮次分组正确，定时触发的轮次有标记、不并进上一轮
 
-全过 → `npm run publish:npm`（或 `scripts/publish-npm.sh`）。有一条没过 → 不发，继续在 dev 里修。
+全过 → 发版，见下面「发版一条龙」。有一条没过 → 不发，继续在 dev 里修。
+
+### 发版一条龙
+
+版本号只改一处，其余全从 `package.json` 推导（脚本里有交叉校验，改漏会拦住）：
+
+```bash
+npm version 0.6.1 --no-git-tag-version   # ① 改 package.json + package-lock.json
+sed -i "s/VERSION = '.*'/VERSION = '0.6.1'/" src/host/index.ts   # ② 内核版本
+npm run build && npm test                # ③ 测试全绿是硬门槛
+git commit -am "release: v0.6.1" && git push origin main          # ④ 推远程
+
+./scripts/publish-npm.sh                 # ⑤ 发 npm（会自己再 build+test、核对 sha256）
+./scripts/release.sh                     # ⑥ 建 GitHub Release + tag，资产取 npm 上那一份
+```
+
+⑥ 会先下载 npm 上已发布的 tarball 再上传，所以 **Release 里的包和 npm 上的包逐字节相同**（sha256 一致），不再靠手抄常量比对。
+
+| 脚本 | 做什么 | 常用参数 |
+|---|---|---|
+| `scripts/publish-npm.sh` | 打包 → 发 npm → 轮询 registry 直到该版本可见 → 下载回来比对 sha256 | `--dry-run` 只演练 |
+| `scripts/release.sh` | 校验版本一致 → 取 npm 上的包 → 生成说明 → 打 tag → 建 Release → 回下载比对 | `--dry-run`、`--regenerate-notes`、`--notes-file x.md`、`--publish`（先发 npm 再建 Release） |
+
+`release.sh --regenerate-notes` 从 git 历史生成说明：上一个 tag 到 HEAD 之间的提交标题，自动滤掉 `release:`/`chore:`/`revert:`。想写得更具体就用 `--notes-file` 指定一个手写文件。
 
 ### 版本号约定
 

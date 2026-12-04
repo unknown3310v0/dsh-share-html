@@ -54,18 +54,19 @@ curl -X PUT https://registry.npmmirror.com/dsh-share-html/sync
 
 ### 路线 B：GitHub Release 预构建包
 
-不适合 / 不想发 npm 时用。把 `npm pack` 产物挂到 Release：
+不适合 / 不想发 npm 时用。现在有脚本，一条命令搞定：
 
 ```bash
-npm run build
-npm pack                              # 产出 dsh-share-html-0.1.0.tgz
-# 到 GitHub 建 Release，上传该 tgz
+./scripts/release.sh          # 建 tag + Release，资产取 npm 上那一份
+./scripts/release.sh --dry-run   # 先看要发什么，不真发
 ```
+
+脚本从 `package.json` 推导 tag 和文件名，并保证 **Release 里的包与 npm 上的包逐字节相同**（直接下载 npm 上的 tarball 再上传）。说明文字从 git 历史生成，也可用 `--notes-file` 指定。
 
 用户这样装：
 
 ```bash
-dsh plugin --profile web add https://github.com/<you>/<repo>/releases/download/v0.1.0/dsh-share-html-0.1.0.tgz
+dsh plugin --profile web add https://github.com/unknown3310v0/dsh-share-html/releases/download/v0.6.0/dsh-share-html-0.6.0.tgz
 ```
 
 ⚠️ 用 `latest/download/` 时**资产名不要带版本号**，否则下次发版就 404。
