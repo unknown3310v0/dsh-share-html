@@ -93,6 +93,26 @@ test('发布：构建产物里的版本号与 package.json 一致', () => {
   )
 })
 
+test('发布：package.json 不带导致装到旧版的字段', () => {
+  // 这条测试守着一次真实的翻车：一天内连发 7 个版本后，同事按文档装第一个版本时
+  // 拿到的是 0.1.2 而不是当时的最新版。根因不是 latest 标签（它一直对），
+  // 而是下面这些字段会让安装器解析出别的东西。
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+
+  // dist-tag 只留在 registry 上。写进 package.json 的 publishConfig.tag 会让
+  // `npm publish` 发到别的 tag 上，latest 就停在旧版本了。
+  assert.equal(pkg.publishConfig?.tag, undefined, 'publishConfig.tag 会让新版本不发到 latest')
+
+  // 没装依赖却声明依赖，pnpm 会把它当普通依赖解析，装上的是别的东西。
+  assert.deepEqual(pkg.peerDependencies, {}, 'peerDependencies 应为空')
+  assert.equal(pkg.dependencies, undefined, '不应有 dependencies')
+
+  // files 少列一个，用户装到的就是缺文件的包（客户端半加载不出来 = 没有分享按钮）。
+  for (const file of ['lib/client.js', 'lib/index.js', 'lib/kernel.js', 'cordis.patch.yml']) {
+    assert.ok(pkg.files.includes(file), `files 缺 ${file}`)
+  }
+})
+
 function runNode(args: string[]): { stdout: string } {
   const stdout = execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8' })
   return { stdout }

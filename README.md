@@ -20,10 +20,12 @@
 
 
 ```bash
-dsh plugin --profile web add dsh-share-html
+dsh plugin --profile web add dsh-share-html --config.minimumReleaseAge=0
 ```
 
-装完**重启 `dsh web`**，打开任意会话，header 上会出现「分享」按钮。
+`--config.minimumReleaseAge=0` 建议带上：pnpm 默认会跳过刚发布不久的版本，
+不带这个参数可能装到上一个版本。装完**重启 `dsh web`**，打开任意会话，
+header 上会出现「分享」按钮。
 
 <details>
 <summary>其他安装方式</summary>

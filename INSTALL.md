@@ -128,17 +128,63 @@
 公司内网 npm 源已代理本包，无需额外配置：
 
 ```bash
-dsh plugin --profile web add dsh-share-html
+dsh plugin --profile web add dsh-share-html --config.minimumReleaseAge=0
 ```
 
-如果你本机 npm 源已指向公司源（多数办公环境默认如此），上面这一条就够了。
+最后那个参数**不要省**，原因见下面的「装到旧版怎么办」。
+
+装了旧版（0.4.x 及更早）的同事，用同一条命令覆盖即可升级，不需要先卸载。
+
+### 装到旧版怎么办
+
+如果装完发现版本不对，不是 npm 的 latest 标签错了，是 **pnpm 的「最短发布时长」保护**
+（`minimumReleaseAge`）在起作用：新版本发布不满一定时间，pnpm 会跳过它、装上一个更老的版本。
+这样能防住上游投毒，但对我们这种「刚发完就想让同事用」的场景正好卡住。
+
+排查与解决：
+
+```bash
+# 1. 看实际装的是哪个版本
+dsh plugin --profile web why dsh-share-html
+
+# 2. 确认 registry 上的 latest
+npm view dsh-share-html@latest version
+
+# 3. 用 --config.minimumReleaseAge=0 重装，关掉这个保护
+dsh plugin --profile web add dsh-share-html --config.minimumReleaseAge=0
+```
+
+想一次性全局关掉（会同时影响你装的所有包，自行取舍）：
+
+```bash
+npm config set minimum-release-age 0
+```
+
+### 关于版本号
+
+本包历史上一天内连发过很多版本，npm 上 0.0.x～0.5.x 都还留着（npm 不允许删除已发布超过
+72 小时的版本）。这些版本都已打上 **deprecated** 标记，`npm view <版本> deprecated` 能看到
+提示，但它们**仍然可以被显式安装**，也可能被上面说的 `minimumReleaseAge` 保护间接选中。
+
+所以：
+
+| 你想做什么 | 用这条命令 |
+|---|---|
+| 装最新版（推荐） | `dsh plugin --profile web add dsh-share-html --config.minimumReleaseAge=0` |
+| 固定版本、可复现 | `dsh plugin --profile web add dsh-share-html@0.6.0` |
+| 明确要旧版（不推荐） | `dsh plugin --profile web add dsh-share-html@0.4.1` |
+
+**看到 `@0.4.x` 之类的版本号出现在任何文档或同事的命令行里，都当作笔误。** 0.4.x 存在
+已知的轮次折叠错乱问题，导出的 HTML 会把不相关的轮次折到一起。
+
+如果已经装了旧版，升级就是再执行一次上面的命令，然后重启 `dsh web`。
 
 ### 方式二：指定源安装（若方式一拉不到）
 
 `dsh plugin` 把参数原样转发给 pnpm，所以 `--registry` 写在**包名之后**：
 
 ```bash
-dsh plugin --profile web add dsh-share-html \
+dsh plugin --profile web add dsh-share-html --config.minimumReleaseAge=0 \
   --registry https://artxa.zte.com.cn/artifactory/api/npm/public-npm-remote/
 ```
 
@@ -289,7 +335,7 @@ dsh --version
 插件版本过旧或装错包。重新安装最新版：
 
 ```bash
-dsh plugin --profile web add dsh-share-html
+dsh plugin --profile web add dsh-share-html --config.minimumReleaseAge=0
 ```
 
 ### 点「分享」报错「传输失败」
