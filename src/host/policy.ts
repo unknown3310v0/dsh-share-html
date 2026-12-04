@@ -36,6 +36,21 @@ export interface ShareInclude {
   deepResearch: boolean
   /** 模型名与耗时 */
   modelMeta: boolean
+  /**
+   * 只用「最终答案」那一行，丢掉中间回复。
+   *
+   * 对话档打开：读者要的是「最后说了什么」。
+   * 过程档 / 完整档关闭：中间回复是时间线的一部分，必须保留
+   * （对齐 DSH 的 foldedReplies: 'all' —— 回复永远可见）。
+   */
+  finalAnswerOnly: boolean
+  /**
+   * 是否显示「已完成，用时 X」折叠头，让读者能把过程收起来。
+   *
+   * 只有完整档打开：这个档位的定位是「完整还原 DSH 的观感」，包含折叠交互。
+   * 过程档关闭：该档就是为了直接看过程，再加一层折叠反而多一次点击。
+   */
+  foldProcess: boolean
 }
 
 export interface ShareOptions {
@@ -62,6 +77,8 @@ export function presetInclude(preset: Preset): ShareInclude {
         fileBytes: false,
         deepResearch: false,
         modelMeta: false,
+        finalAnswerOnly: true,
+        foldProcess: false,
       }
     case 'process':
       return {
@@ -76,6 +93,8 @@ export function presetInclude(preset: Preset): ShareInclude {
         fileBytes: false,
         deepResearch: true,
         modelMeta: false,
+        finalAnswerOnly: false,
+        foldProcess: false,
       }
     case 'full':
       return {
@@ -89,6 +108,8 @@ export function presetInclude(preset: Preset): ShareInclude {
         fileBytes: false,
         deepResearch: true,
         modelMeta: true,
+        finalAnswerOnly: false,
+        foldProcess: true,
       }
   }
 }
@@ -208,10 +229,15 @@ function pruneBlock(block: Block, include: ShareInclude, stats: PolicyStats): Bl
       // 模型里本来也没有字节，这里不做任何裁剪。
       return { kind: 'files', files: block.files }
 
+    case 'deliverables':
+      // 交付卡片是这次对话的产出，永远保留（与「文件列表」开关无关）
+      return block
+
     case 'changes':
-      // 文件改动摘要属于「过程信息」，跟随工具调用开关：
-      // 「对话」档关掉工具调用时读者只关心聊了什么，不需要看改了哪些文件。
-      return include.toolCalls ? block : null
+      // 文件改动摘要永远保留：它回答的是「这次对话改了什么」，
+      // 属于产出而非过程。对话档的读者同样需要知道 AI 动了哪些文件
+      // （只是不需要看具体的工具调用细节）。
+      return block
 
     case 'research':
       return include.deepResearch ? block : null

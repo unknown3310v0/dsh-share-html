@@ -199,6 +199,24 @@ export interface ChangesBlock {
   diffs?: ReadonlyMap<number, FileDiff>
 }
 
+/**
+ * 交付文件卡片（DSH 的 `deliverables/presented`）。
+ *
+ * AI 生成/修改完文件后主动「交付」给用户的东西 —— 与「改动摘要」不同：
+ * 改动摘要记录这轮改了哪些文件（含行数），交付卡片记录「这份产物给你」，
+ * 带一句面向读者的说明。
+ */
+export interface PresentedFile {
+  path: string
+  /** 面向读者的说明（如「同事/领导安装指引」） */
+  description?: string
+}
+
+export interface DeliverablesBlock {
+  kind: 'deliverables'
+  files: PresentedFile[]
+}
+
 export type Block =
   | TextBlock
   | ReasoningBlock
@@ -207,6 +225,7 @@ export type Block =
   | ResearchBlock
   | FilesBlock
   | ChangesBlock
+  | DeliverablesBlock
 
 /** 一条消息。user 消息通常只有 text + files；assistant 消息可含任意过程块。 */
 export interface Message {
@@ -218,6 +237,8 @@ export interface Message {
   at?: number
   /** 模型标识（仅 assistant，取不到则缺省） */
   model?: string
+  /** 所属 step 号（仅 assistant）。折叠边界按 step 判定 */
+  step?: number
 }
 
 /**
@@ -245,6 +266,13 @@ export interface Turn {
   startedAt?: number
   /** 轮次结束时间（`turn/end` 的 time） */
   endedAt?: number
+  /**
+   * 最终答案所在的 step 号。`null` = 这一轮没有最终答案，整轮助手输出都算过程。
+   *
+   * 判定规则见 project.ts 的 `latestAnswerStep()`，对齐 DSH 的 `latestAnswer()`：
+   * 最后一个 step + 有回复内容 + 不含工具调用。
+   */
+  answerStep?: number | null
 }
 
 export interface SessionModel {

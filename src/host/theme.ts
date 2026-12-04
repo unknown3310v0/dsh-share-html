@@ -686,7 +686,151 @@ details.changes > summary .chg-deleted { flex: none; font-size: 12px; }
 
 .ask-list-item { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* ---------- 折叠块（思考 / 工具 / 检索 / 深研） ---------- *//* ---------- 折叠块（思考 / 工具 / 检索 / 深研） ---------- */
+/* ---------- 一轮的过程折叠（「已完成，用时 2分26秒」） ---------- */
+
+/*
+ * 结构（对齐 DSH 的平级模型）：
+ *
+ *   details.turn-process     折叠头，独立块
+ *   div.turn-flow            内容区，是折叠头的相邻兄弟
+ *     div.turn-run           过程组 —— 受折叠头控制
+ *     div.turn-reply         中间回复 —— 永远可见
+ *     div.turn-run           过程组
+ *     div.turn-answer        最终答案 —— 永远可见
+ *
+ * 不要给 details 设 display（会破坏收起时的内容隐藏）；
+ * 也不要让它包裹内容区（那会把回复一起藏掉）。
+ */
+details.turn-process {
+  margin: 2px 0 0;
+}
+
+details.turn-process > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 33px;
+  padding: 0 0 8px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--dsh-label-tertiary);
+  font-size: 14px;
+  line-height: 24px;
+  border-bottom: .5px solid var(--dsh-border-l2);
+  transition: color 100ms ease;
+}
+
+details.turn-process > summary::-webkit-details-marker { display: none; }
+details.turn-process > summary:hover { color: var(--dsh-label-secondary); }
+
+.tp-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tp-num {
+  font-family: var(--dsh-font-code);
+  font-variant-numeric: tabular-nums;
+}
+
+.tp-chevron {
+  flex: none;
+  width: 0;
+  height: 0;
+  margin-left: 4px;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid currentColor;
+  transition: transform 100ms ease;
+}
+
+details.turn-process[open] > summary .tp-chevron { transform: rotate(90deg); }
+
+.turn-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+}
+
+.turn-run {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/*
+ * 收起时只隐藏过程组。选择器要求 details 与 .turn-flow 是相邻兄弟，
+ * 与 HTML 结构一一对应；.turn-reply / .turn-answer 不在匹配范围，
+ * 所以回复与最终答案永远可见 —— 这正是 DSH 的 foldedReplies: 'all'。
+ */
+details.turn-process:not([open]) + .turn-flow > .turn-run { display: none; }
+
+.turn-reply,
+.turn-answer,
+.turn-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* ---------- 交付文件卡片（deliverables/presented） ---------- */
+
+.deliverables {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 2px;
+}
+
+/* 对齐 DSH 的 PresentedFileCard：60px 高、图标 40px、圆角 16px */
+.dl-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 60px;
+  padding: 8px 10px;
+  border: .5px solid var(--dsh-border-l1);
+  border-radius: var(--dsh-radius-lg);
+  background: var(--dsh-bg-base);
+}
+
+.dl-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: .5px solid var(--dsh-border-l1);
+  border-radius: 10px;
+  background: var(--dsh-markdown-tag);
+  color: var(--dsh-label-secondary);
+  font-family: var(--dsh-font-code);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+}
+
+.dl-body { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+
+.dl-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsh-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.dl-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsh-label-tertiary);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+/* ---------- 折叠块（思考 / 工具 / 检索 / 深研） ---------- */
 
 details.process {
   margin: 2px 0;

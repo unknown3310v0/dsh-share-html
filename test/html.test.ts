@@ -9,6 +9,7 @@ import { redact } from '../src/host/redact.ts'
 import { exportSession } from '../src/host/index.ts'
 import { formatBytes, formatTime, renderHtml, shareFilename, slugify } from '../src/host/html.ts'
 import { TOKENS } from '../src/host/tokens.generated.ts'
+import { iterBlocks } from '../src/host/model.ts'
 import { sampleEvents, twoTurnEvents, T0 } from './fixtures.ts'
 
 const TZ = 'Asia/Shanghai'
@@ -509,4 +510,184 @@ test('改动摘要：没有 diff 时文件行不可点，并说明原因', () =>
   assert.ok(main.includes('data-no-diff'), '应标记该行无 diff')
   assert.equal(main.includes('class="dif-drawer"'), false, '不该渲染空抽屉')
   assert.ok(/diff 明细未随会话保留|没有 diff/.test(main), '应说明为什么看不到 diff')
+})
+
+// ---- 折叠头：已完成，用时 ----------------------------------------------
+
+function foldEvents(reason?: string) {
+  return [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '改' }], source: { kind: 'user' } } },
+    // step1：工具（过程）
+    { type: 'tool/call', seq: 3, time: T0 + 1000, data: { turn: 1, step: 1, callId: 'c1', name: 'bash', arguments: '{"command":"ls"}' } },
+    { type: 'tool/result', seq: 4, time: T0 + 2000, data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'OK' }] } } },
+    // step2：中间回复（切段）
+    { type: 'assistant/message', seq: 5, time: T0 + 3000, data: { turn: 1, step: 2, message: { role: 'assistant', content: [{ type: 'text', text: 'MIDDLE' }] } } },
+    // step3：最终答案
+    { type: 'assistant/message', seq: 6, time: T0 + 4000, data: { turn: 1, step: 3, message: { role: 'assistant', content: [{ type: 'text', text: 'FINAL' }] } } },
+    { type: 'turn/end', seq: 7, time: T0 + 146000, data: { turn: 1, ...(reason ? { reason: { kind: reason } } : {}) } },
+  ]
+}
+
+test('折叠：完整档有折叠头，结构与 DSH 平级一致', () => {
+  const { html } = exportSession({ events: foldEvents(), preset: 'full', exportedAt: NOW })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  // 折叠头与内容区是兄弟
+  const d = main.indexOf('<details class="turn-process"')
+  const flow = main.indexOf('<div class="turn-flow">', d)
+  assert.ok(d > 0 && flow > d, '折叠头之后应是平级的 turn-flow')
+  // 顺序：过程组 → 中间回复 → 最终答案
+  const order = [...main.matchAll(/class="(turn-run|turn-reply|turn-answer)"/g)].map((m) => m[1])
+  assert.deepEqual(order, ['turn-run', 'turn-reply', 'turn-answer'], '结构顺序应为 过程 → 回复 → 答案')
+  // 用时：146 秒 = 2 分 26 秒
+  assert.ok(/已完成，用时 <span class="tp-num">2<\/span>分<span class="tp-num">26<\/span>秒/.test(main), '应显示 2分26秒')
+})
+
+test('折叠：收起规则只隐藏过程组', () => {
+  const { html } = exportSession({ events: foldEvents(), preset: 'full', exportedAt: NOW })
+  assert.ok(html.includes('details.turn-process:not([open]) + .turn-flow > .turn-run'), '收起规则必须是相邻兄弟选择器')
+})
+
+test('折叠：中断与出错强制展开且不给用时', () => {
+  for (const [reason, label] of [['aborted', '已中断'], ['interrupted', '已中断'], ['error', '出错']] as const) {
+    const { html } = exportSession({ events: foldEvents(reason), preset: 'full', exportedAt: NOW })
+    const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+    const tag = /<details class="turn-process"[^>]*>/.exec(main)?.[0] ?? ''
+    assert.ok(tag.includes('open'), `${reason}: 必须默认展开`)
+    const summary = /<summary>([\s\S]*?)<\/summary>/.exec(main)?.[1] ?? ''
+    assert.ok(summary.includes(label), `${reason}: summary 应含「${label}」`)
+    assert.equal(summary.includes('用时'), false, `${reason}: 不显示用时`)
+  }
+})
+
+test('折叠：过程档没有折叠头，内容平铺', () => {
+  const { html } = exportSession({ events: foldEvents(), preset: 'process', exportedAt: NOW })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  assert.equal(main.includes('class="turn-process"'), false, '过程档不该有折叠头')
+  assert.ok(main.includes('class="turn-run"'), '但过程内容要平铺出来')
+  assert.ok(main.includes('MIDDLE') && main.includes('FINAL'))
+})
+
+test('折叠：对话档只留最终答案', () => {
+  const { html } = exportSession({ events: foldEvents(), preset: 'conversation', exportedAt: NOW })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  assert.equal(main.includes('class="turn-process"'), false)
+  assert.equal(main.includes('MIDDLE'), false, '对话档不该有中间回复')
+  assert.ok(main.includes('FINAL'), '必须保留最终答案')
+})
+
+test('折叠：还在用工具的最后一轮没有最终答案', () => {
+  const events = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: 'q' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 3, time: T0 + 1, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '我看一下' }] } } },
+    // 最后一个 step 仍在调工具（有结果）→ 不构成最终答案
+    { type: 'tool/call', seq: 4, time: T0 + 2, data: { turn: 1, step: 2, callId: 'c1', name: 'bash', arguments: '{"command":"ls"}' } },
+    { type: 'tool/result', seq: 5, time: T0 + 3, data: { turn: 1, step: 2, message: { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'a.ts' }] } } },
+    { type: 'assistant/message', seq: 6, time: T0 + 4, data: { turn: 1, step: 3, message: { role: 'assistant', content: [{ type: 'text', text: '还得再看' }] } } },
+    { type: 'tool/call', seq: 7, time: T0 + 5, data: { turn: 1, step: 3, callId: 'c2', name: 'read', arguments: '{"file_path":"/a.ts"}' } },
+    { type: 'tool/result', seq: 8, time: T0 + 6, data: { turn: 1, step: 3, message: { role: 'tool', toolCallId: 'c2', content: [{ type: 'text', text: 'x' }] } } },
+    { type: 'turn/end', seq: 9, time: T0 + 60000, data: { turn: 1 } },
+  ]
+  const model = project(events)
+  assert.equal(model.turns[0]?.answerStep, null, '最后一个 step 含工具调用时没有最终答案')
+
+  // 这种情况下整轮助手输出都是「过程」：只有过程组，没有答案行
+  const { html } = exportSession({ events, preset: 'full', exportedAt: NOW })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  assert.equal(main.includes('class="turn-answer"'), false, '不该有答案行')
+  assert.ok(main.includes('class="turn-run"'), '整轮都在过程组里')
+  // 中间回复仍单独成行（它不算答案，但也不进过程组）
+  assert.ok(main.includes('class="turn-reply"'), '中间回复应单独成行')
+})
+
+// ---- 交付文件卡片（deliverables/presented）-------------------------------
+
+function deliverableEvents(extraTurn = false) {
+  const events: Array<Record<string, unknown>> = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '做个指引' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', seq: 3, time: T0 + 1, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '做好了' }] } } },
+    { type: 'deliverables/presented', seq: 4, time: T0 + 2, data: {
+      turn: 1,
+      files: [
+        { path: '/home/x/docs/INSTALL.md', description: '同事/领导安装指引' },
+        { path: '/home/x/assets/preview.png' },
+      ],
+    } },
+    { type: 'workspace/changes', seq: 5, time: T0 + 3, data: { turn: 1 } },
+    { type: 'turn/end', seq: 6, time: T0 + 60000, data: { turn: 1 } },
+  ]
+  return events
+}
+
+test('交付卡片：渲染文件名与说明，且不进折叠区', () => {
+  const model = project(deliverableEvents())
+  const blocks = [...iterBlocks(model)].filter((b) => b.kind === 'deliverables')
+  assert.equal(blocks.length, 1, '应解析出交付块')
+  assert.equal(blocks[0]?.kind === 'deliverables' ? blocks[0].files.length : 0, 2)
+
+  for (const preset of ['conversation', 'process', 'full'] as const) {
+    const { html } = exportSession({ events: deliverableEvents(), preset, exportedAt: NOW })
+    const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+    assert.equal((main.match(/class="dl-card"/g) ?? []).length, 2, `${preset}: 应渲染两张交付卡片`)
+    assert.ok(main.includes('INSTALL.md'), `${preset}: 应显示文件名`)
+    assert.ok(main.includes('同事/领导安装指引'), `${preset}: 应显示说明`)
+    // 交付卡片不能再被折进过程组
+    const runHtml = [...main.matchAll(/<div class="turn-run">([\s\S]*?)<\/div>\s*(?=<div|<\/article)/g)]
+      .map((m) => m[1] ?? '').join('')
+    assert.equal(runHtml.includes('class="dl-card"'), false, `${preset}: 交付卡片不能在过程组里`)
+  }
+})
+
+test('改动摘要：所有档位都保留（它是产出，不是过程）', () => {
+  const changes = new Map([[5, {
+    kind: 'changes' as const,
+    total: 1, added: 12, deleted: 3,
+    files: [{ path: 'src/x.ts', display: 'src/x.ts', added: 12, deleted: 3 }],
+    diffs: new Map([[0, { kind: 'text' as const, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: ['-a', '+b', '+c'] }] }]]),
+  }]])
+  for (const preset of ['conversation', 'process', 'full'] as const) {
+    const model = project(deliverableEvents(), { changes })
+    const { html } = exportSession({ events: deliverableEvents(), preset, exportedAt: NOW, projectOptions: { changes } })
+    const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+    assert.ok(main.includes('class="changes"'), `${preset}: 应有改动摘要`)
+    assert.ok(main.includes('src/x.ts'), `${preset}: 应显示改动的文件`)
+    // 有 diff 时行可点
+    assert.ok(main.includes('class="chg-link"'), `${preset}: 文件行应可点（有 diff）`)
+    void model
+  }
+})
+
+test('交付卡片与改动摘要排在文末（正文之后），不在折叠头与正文之间', () => {
+  const events: Array<Record<string, unknown>> = [
+    { type: 'turn/start', seq: 1, time: T0, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, time: T0, data: { role: 'user', id: 'u1', content: [{ type: 'text', text: '做个文件' }], source: { kind: 'user' } } },
+    // 工具 → 正文 → 交付卡片 → 改动摘要
+    { type: 'tool/call', seq: 3, time: T0 + 1, data: { turn: 1, step: 1, callId: 'c1', name: 'bash', arguments: '{"command":"ls"}' } },
+    { type: 'tool/result', seq: 4, time: T0 + 2, data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'ok' }] } } },
+    { type: 'assistant/message', seq: 5, time: T0 + 3, data: { turn: 1, step: 2, message: { role: 'assistant', content: [{ type: 'text', text: 'BODY-TEXT' }] } } },
+    { type: 'deliverables/presented', seq: 6, time: T0 + 4, data: { turn: 1, files: [{ path: '/a/INSTALL.md', description: '安装指引' }] } },
+    { type: 'workspace/changes', seq: 7, time: T0 + 5, data: { turn: 1 } },
+    { type: 'turn/end', seq: 8, time: T0 + 60000, data: { turn: 1 } },
+  ]
+  const changes = new Map([[7, {
+    kind: 'changes' as const,
+    total: 1, added: 1, deleted: 0,
+    files: [{ path: 'a.ts', display: 'a.ts', added: 1, deleted: 0 }],
+  }]])
+  const { html } = exportSession({ events, preset: 'full', exportedAt: NOW, projectOptions: { changes } })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+
+  const bodyAt = main.indexOf('BODY-TEXT')
+  const cardAt = main.indexOf('class="dl-card"')
+  const changesAt = main.indexOf('class="changes"')
+  assert.ok(bodyAt > 0, '应有正文')
+  assert.ok(cardAt > bodyAt, '交付卡片必须在正文之后')
+  assert.ok(changesAt > bodyAt, '改动摘要必须在正文之后')
+
+  // 都必须在 turn-flow 内部（而不是跑到折叠头前面）
+  const flowAt = main.indexOf('<div class="turn-flow">')
+  assert.ok(flowAt > 0, '应渲染 turn-flow')
+  assert.ok(flowAt < bodyAt && flowAt < cardAt && flowAt < changesAt, '全部内容都该在 turn-flow 内')
 })

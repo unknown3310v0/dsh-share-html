@@ -201,6 +201,15 @@ function redactBlock(block: Block, options: RedactOptions, hits: Hits): Block {
         kind: 'files',
         files: block.files.map((f) => ({ ...f, name: redactText(f.name, options, hits) })),
       }
+    case 'deliverables':
+      // 交付卡片：路径与说明都可能含敏感信息，一并脱敏
+      return {
+        ...block,
+        files: block.files.map((f) => ({
+          path: redactText(f.path, options, hits),
+          ...(f.description !== undefined ? { description: redactText(f.description, options, hits) } : {}),
+        })),
+      }
     case 'changes':
       // display 里可能带绝对路径或家目录路径（DSH 对工作目录之外的文件就是这样给），
       // 走同一套路径脱敏，否则改动列表会成为新的目录结构泄露点。

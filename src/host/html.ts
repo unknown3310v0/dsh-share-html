@@ -29,6 +29,10 @@ export interface RenderMeta {
   warnings?: string[]
   /** 导出时间（epoch ms） */
   exportedAt?: number
+  /** 只保留最终答案那一行，丢掉中间回复（对话档）。见 ShareInclude.finalAnswerOnly */
+  finalAnswerOnly?: boolean
+  /** 显示「已完成，用时」折叠头（完整档）。见 ShareInclude.foldProcess */
+  foldProcess?: boolean
   /** 时区标识，用于把时间显示成本地格式 */
   timeZone?: string
   /** 语言 */
@@ -63,25 +67,146 @@ export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderRe
       stats.messages += 1
       body.push(renderUserMessage(turn.user))
     }
-    const assistantBlocks: string[] = []
-    // 这一轮用到的模型：一轮可能跨多个 step，模型通常相同，去重后列在消息头部。
+
     const turnModels: string[] = []
+    // 模型名放头部；一轮多 step 时去重
     for (const msg of turn.assistants) {
       stats.messages += 1
       stats.toolCalls += msg.blocks.filter((b) => b.kind === 'tool').length
       if (msg.model && !turnModels.includes(msg.model)) turnModels.push(msg.model)
-      assistantBlocks.push(renderAssistantMessage(msg))
     }
-    // 一轮的助手输出收成一个 article，避免每 step 一个容器把间距撑散
-    if (assistantBlocks.length) {
-      // 模型名放在消息头部左侧，与 DSH 原会话一致；不带它时头部整体省略
-      const head = turnModels.length
-        ? `<header class="msg-head"><span class="msg-model">${turnModels.map(esc).join(' · ')}</span></header>\n`
-        : ''
-      const attrs = turn.status === 'open' ? ' data-status="open"' : ''
-      const banner = turn.status === 'open' ? renderOpenBanner(turn, meta.exportedAt) : ''
-      body.push(`<article class="msg" data-role="assistant"${attrs}>\n${head}${banner}${assistantBlocks.join('\n')}\n</article>`)
+    if (!turn.assistants.length) continue
+
+    // ---- 按 DSH 的 rebuild() 规则把助手输出切成「过程组」和「回复行」 ----
+    //
+    //   遇到有正文的 assistant-step → 收口当前过程组，回复单独成行
+    //   思考(reasoning)与工具(tool) → 进当前过程组
+    //   最终答案(step >= answerStep) → 收口后单独成行（永远可见）
+    //
+    // 产物结构：折叠头 + 平级的内容区，回复行不在折叠容器里。
+    const answerStep = turn.answerStep ?? null
+    const rows: TurnRow[] = []
+    // 轮末产出（改动摘要、交付卡片）：先收集，循环结束后统一追加。
+    // 不能按消息顺序就地插入 —— deliverables 事件常单独成一条无 step 的消息，
+    // 就地插会跑到折叠头和正文前面去。
+    const tailRows: TurnRow[] = []
+    let run: { parts: string[]; tools: ToolCallBlock[] } | null = null
+    const ensureRun = () => (run ??= { parts: [], tools: [] })
+    const flushRun = (): void => {
+      if (run === null) return
+      const { parts, tools } = run
+      run = null
+      if (!parts.length && !tools.length) return
+      rows.push({ kind: 'process', html: parts.join('\n'), tools })
     }
+
+    for (const msg of turn.assistants) {
+      const isAnswer = answerStep !== null && msg.step !== undefined && msg.step >= answerStep
+      const replies = msg.blocks.filter((b): b is Extract<Block, { kind: 'text' }> => b.kind === 'text' && b.md.trim() !== '')
+      const thinks = msg.blocks.filter((b): b is Extract<Block, { kind: 'reasoning' }> => b.kind === 'reasoning' && b.text.trim() !== '')
+      const tools = msg.blocks.filter((b): b is ToolCallBlock => b.kind === 'tool')
+      // 文件改动摘要单独成行，排在轮末（对齐 DSH 的位置），
+      // 不归进过程组 —— 否则会被折叠头收起，对话档也会丢掉。
+      const changeBlocks = msg.blocks.filter((b): b is Extract<Block, { kind: 'changes' }> => b.kind === 'changes')
+      // 交付卡片同理：它是一次对话的产出，不该被折叠收起
+      const deliverableBlocks = msg.blocks.filter(
+        (b): b is Extract<Block, { kind: 'deliverables' }> => b.kind === 'deliverables',
+      )
+      const others = msg.blocks.filter(
+        (b) => b.kind !== 'text' && b.kind !== 'reasoning' && b.kind !== 'tool'
+          && b.kind !== 'changes' && b.kind !== 'deliverables',
+      )
+
+      // 提问是对话内容而非过程：单独成行，连对话档也要保留
+      const asks = tools.filter((t) => t.questions !== undefined)
+      const plainTools = tools.filter((t) => t.questions === undefined)
+      for (const ask of asks) {
+        flushRun()
+        rows.push({ kind: 'ask', html: renderTool(ask) })
+      }
+
+      // 思考、其它块、普通工具进过程组
+      if (thinks.length || others.length) {
+        const r = ensureRun()
+        for (const b of thinks) r.parts.push(renderBlock(b))
+        for (const b of others) r.parts.push(renderBlock(b))
+      }
+      if (plainTools.length) ensureRun().tools.push(...plainTools)
+
+      // 有正文 → 收口，正文单独成行
+      if (replies.length) {
+        flushRun()
+        const html = replies.map((b) => renderBlock(b)).join('\n')
+        rows.push({ kind: isAnswer ? 'answer' : 'reply', html })
+      } else if (isAnswer) {
+        // 最终答案里只有思考、没有正文：也算一次收口
+        flushRun()
+      }
+
+      // 改动摘要与交付卡片：收集起来，稍后统一追加到轮末
+      for (const cb of changeBlocks) tailRows.push({ kind: 'changes', html: renderBlock(cb) })
+      for (const db of deliverableBlocks) tailRows.push({ kind: 'changes', html: renderBlock(db) })
+    }
+    flushRun()
+    // 轮末产出统一排在最后（与 DSH 的位置一致：整轮内容的末尾）
+    rows.push(...tailRows)
+
+    // 对话档：只留最终答案，中间回复一并丢掉
+    // 改动摘要与提问在**所有档位**都保留：它们是那次对话产出的东西，
+    // 不算「过程」。对话档读者同样需要知道 AI 改了哪些文件。
+    const visibleRows = meta.finalAnswerOnly === true
+      ? rows.filter((r) => r.kind === 'answer' || r.kind === 'ask' || r.kind === 'changes')
+      : rows
+    const processRows = visibleRows.filter((r): r is Extract<TurnRow, { kind: 'process' }> => r.kind === 'process')
+    const toolCount = processRows.reduce((n, r) => n + r.tools.length, 0)
+    const hasProcess = processRows.length > 0
+
+    const head = turnModels.length
+      ? `<header class="msg-head"><span class="msg-model">${turnModels.map(esc).join(' · ')}</span></header>\n`
+      : ''
+    const attrs = turn.status === 'open' ? ' data-status="open"' : ''
+    const banner = turn.status === 'open' ? renderOpenBanner(turn, meta.exportedAt) : ''
+
+    // 过程组渲染：本轮先不做工具分组，工具直接展开成各自的卡片
+    const renderRun = (row: Extract<TurnRow, { kind: 'process' }>): string => {
+      const toolHtml = row.tools.map((t) => renderTool(t)).join('\n')
+      const inner = [row.html, toolHtml].filter(Boolean).join('\n')
+      return inner ? `<div class="turn-run">${inner}</div>` : ''
+    }
+    const renderRow = (row: TurnRow): string => {
+      if (row.kind === 'process') return renderRun(row)
+      const cls = row.kind === 'answer' ? 'turn-answer'
+        : row.kind === 'ask' ? 'turn-ask'
+          : row.kind === 'changes' ? 'turn-changes'
+            : 'turn-reply'
+      return `<div class="${cls}">${row.html}</div>`
+    }
+
+    // 没有折叠头（过程档）：内容按时间线平铺，正是该档位的语义
+    if (meta.foldProcess !== true) {
+      const flat = visibleRows.map(renderRow).filter(Boolean).join('\n')
+      if (flat) body.push(`<article class="msg" data-role="assistant"${attrs}>\n${head}${banner}${flat}\n</article>`)
+      continue
+    }
+
+    // 折叠头只在「有过程可折叠」时出现；没有过程就只有答案
+    if (!hasProcess) {
+      const only = visibleRows.map(renderRow).filter(Boolean).join('\n')
+      if (only) body.push(`<article class="msg" data-role="assistant"${attrs}>\n${head}${banner}${only}\n</article>`)
+      continue
+    }
+
+    const flow = visibleRows
+      .map((row) => (row.kind === 'process' ? renderRun(row) : renderRow(row)))
+      .filter(Boolean)
+      .join('\n')
+
+    body.push(`<article class="msg" data-role="assistant"${attrs}>
+${head}${banner}${renderTurnProcessHeader(turn, toolCount, processRows.length)}
+<div class="turn-flow">
+${flow}
+</div>
+</article>`)
   }
 
   if (!body.length) {
@@ -226,6 +351,78 @@ function formatElapsed(ms: number): string {
   return minutes > 0 ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`
 }
 
+/**
+ * 一轮里内容区的一行。
+ *
+ * - `process`：过程组（思考 + 工具），受折叠头控制
+ * - `reply`：中间回复，永远可见
+ * - `answer`：最终答案，永远可见
+ *
+ * 对齐 DSH 的 group-tree：回复行不在折叠容器内，靠平级关系 + CSS 控制可见性。
+ */
+type TurnRow =
+  | { kind: 'process'; html: string; tools: ToolCallBlock[] }
+  /** 提问卡片：对话内容，任何档位都保留 */
+  | { kind: 'ask'; html: string }
+  | { kind: 'reply'; html: string }
+  | { kind: 'answer'; html: string }
+  /** 文件改动摘要：独立块，永远可见（DSH 里它在整轮末尾） */
+  | { kind: 'changes'; html: string }
+
+/**
+ * 折叠头：「已完成，用时 2分26秒」。
+ *
+ * 注意它**不包裹**内容区 —— 与 .turn-flow 是兄弟。
+ * 收起时靠 CSS 的 `details:not([open]) + .turn-flow > .turn-run` 只隐藏过程组，
+ * 回复行与最终答案不受影响（对齐 DSH 的 foldedReplies: 'all'）。
+ */
+function renderTurnProcessHeader(turn: Turn, toolCount: number, runCount: number): string {
+  const stopped = turn.endReason === 'aborted' || turn.endReason === 'interrupted'
+  const failed = turn.endReason === 'error'
+  const elapsed = turn.startedAt !== undefined && turn.endedAt !== undefined
+    ? Math.max(1000, turn.endedAt - turn.startedAt)
+    : undefined
+  const duration = elapsed === undefined || stopped || failed ? undefined : formatDuration(elapsed)
+
+  const label: string[] = []
+  if (stopped) label.push('已中断')
+  else if (failed) label.push('出错')
+  else if (duration === undefined) label.push('已完成')
+  else {
+    label.push('已完成，用时 ')
+    for (const part of duration) {
+      label.push(part.numeric ? `<span class="tp-num">${esc(part.text)}</span>` : esc(part.text))
+    }
+  }
+
+  // 中断 / 出错 / 未结束的轮次强制展开（对齐 DSH turnProcessAlwaysOpen）
+  const forced = turn.status === 'open' || stopped || failed
+  const openAttr = forced ? ' open' : ''
+  const status = stopped ? 'stopped' : failed ? 'failed' : turn.status === 'open' ? 'open' : 'completed'
+  const dataAttrs = [
+    ` data-status="${status}"`,
+    toolCount > 0 ? ` data-tools="${toolCount}"` : '',
+    runCount > 1 ? ` data-runs="${runCount}"` : '',
+  ].join('')
+
+  return `<details class="turn-process"${dataAttrs}${openAttr}>
+<summary><span class="tp-label">${label.join('')}</span><span class="tp-chevron"></span></summary>
+</details>`
+}
+
+/** 时长片段。对齐 DSH 的 formatRunDuration：秒数总有；≥60 秒才给分钟。 */
+function formatDuration(ms: number): Array<{ text: string; numeric: boolean }> {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor(total / 60) % 60
+  const seconds = total % 60
+  const parts: Array<{ text: string; numeric: boolean }> = []
+  if (hours > 0) parts.push({ text: String(hours), numeric: true }, { text: '小时', numeric: false })
+  if (total >= 60) parts.push({ text: String(minutes), numeric: true }, { text: '分', numeric: false })
+  parts.push({ text: String(seconds), numeric: true }, { text: '秒', numeric: false })
+  return parts
+}
+
 function renderUserMessage(msg: Message): string {
   const parts: string[] = []
   const fileBlocks = msg.blocks.filter((b) => b.kind === 'files')
@@ -280,6 +477,8 @@ function renderBlock(block: Block): string {
       return renderFiles(block.files)
     case 'changes':
       return renderChanges(block)
+    case 'deliverables':
+      return renderDeliverables(block)
   }
 }
 
@@ -479,6 +678,26 @@ function renderFiles(files: Extract<Block, { kind: 'files' }>['files']): string 
  * 用 `<details>`：默认收起，summary 是那行汇总；展开看到每个文件的 +/−。
  * 交互仍然零脚本。文件多时不是靠 JS 折叠，而是一次全渲染（DSH 的 maxFiles 已封顶）。
  */
+/**
+ * 交付文件卡片 —— 对齐 DSH 的 PresentedFileCard。
+ *
+ * AI 主动交付的产物：文件名 + 一句说明。DSH 里卡片可点开右侧预览；
+ * 静态产物没有文件内容，所以做成不可点的静态卡片。
+ */
+function renderDeliverables(block: Extract<Block, { kind: 'deliverables' }>): string {
+  const cards = block.files
+    .map((f) => {
+      const name = basename(f.path)
+      const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toUpperCase().slice(0, 8) : 'FILE'
+      const desc = f.description ? `<span class="dl-desc">${esc(f.description)}</span>` : ''
+      return `<div class="dl-card" title="${esc(f.path)}"><span class="dl-icon">${esc(ext)}</span><span class="dl-body"><span class="dl-name">${esc(name)}</span>${desc}</span></div>`
+    })
+    .join('\n')
+  return `<div class="deliverables">
+${cards}
+</div>`
+}
+
 function renderChanges(block: Extract<Block, { kind: 'changes' }>): string {
   const counts = `<span class="chg-added">+${block.added}</span><span class="chg-deleted">-${block.deleted}</span>`
 

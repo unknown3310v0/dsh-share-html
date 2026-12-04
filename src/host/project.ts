@@ -98,7 +98,7 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
     const existing = assistantSlot.get(key)
     if (existing) return existing
     const turn = ensureTurn()
-    const msg: Message = { id: `a-${turnNo}-${stepNo}-${turn.assistants.length}`, role: 'assistant', blocks: [] }
+    const msg: Message = { id: `a-${turnNo}-${stepNo}-${turn.assistants.length}`, role: 'assistant', blocks: [], step: stepNo }
     if (at !== undefined) msg.at = at
     turn.assistants.push(msg)
     assistantSlot.set(key, msg)
@@ -249,6 +249,34 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
         }
         break
       }
+      // ---- 交付文件卡片 -----------------------------------------------
+      // AI 生成/修改完文件后主动交付的东西。DSH 在轮末渲染成文件卡片，
+      // 带一句面向读者的说明。旧实现完全没处理这个事件，所以产出的文件不显示。
+      case 'deliverables/presented': {
+        const list = Array.isArray(data.files) ? data.files : []
+        const files = list
+          .map((item) => {
+            const rec = asRecord(item)
+            const path = asString(rec?.path)
+            if (!path) return null
+            const description = asString(rec?.description)
+            const file = { path } as { path: string; description?: string }
+            if (description && description.trim()) file.description = description.trim()
+            return file
+          })
+          .filter((f): f is { path: string; description?: string } => f !== null)
+        if (!files.length) break
+        // 挂到当前轮（deliverables 事件总在该轮的 turn/end 之前）
+        const turn = current
+        if (!turn) break
+        turn.assistants.push({
+          id: `deliverables-${turn.index}-${raw.seq ?? 0}`,
+          role: 'assistant' as Role,
+          blocks: [{ kind: 'deliverables', files }],
+        })
+        break
+      }
+
       case 'step/end':
         break
 
@@ -279,6 +307,11 @@ export function project(events: readonly RawEvent[], options: ProjectOptions = {
       dropped.pendingToolCalls += msg.blocks.length - kept.length
       turn.assistants[i] = { ...msg, blocks: kept }
     }
+  }
+
+  // 算出每一轮的「最终答案」在哪个 step，渲染层据此切分折叠边界
+  for (const turn of turns) {
+    turn.answerStep = latestAnswerStep(turn)
   }
 
   const model: SessionModel = {
@@ -519,6 +552,28 @@ export function parseAskedAnswers(text: string): AskedAnswer[] {
     out.push(answer)
   }
   return out
+}
+
+/**
+ * 判定这一轮的「最终答案」在哪个 step —— 对齐 DSH 的 `latestAnswer()`。
+ *
+ * 三条规则缺一不可：
+ *   1. 只看**最后一个 step**
+ *   2. 必须有实际回复内容（非空 text / reasoning）
+ *   3. **不能含任何工具调用** —— 还在用工具，说明没到最终答案
+ *
+ * 不满足就返回 null，渲染层把整轮助手输出都当成「过程」。
+ */
+export function latestAnswerStep(turn: Turn): number | null {
+  const last = turn.assistants[turn.assistants.length - 1]
+  if (!last || last.step === undefined) return null
+  const hasReply = last.blocks.some((b) => {
+    if (b.kind === 'text') return b.md.trim() !== ''
+    return b.kind === 'reasoning' && b.text.trim() !== ''
+  })
+  if (!hasReply) return null
+  if (last.blocks.some((b) => b.kind === 'tool')) return null
+  return last.step
 }
 
 export function argsToFields(rawArgs: unknown): Array<{ key: string; value: string }> {

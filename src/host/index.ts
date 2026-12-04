@@ -68,6 +68,8 @@ export function exportSession(input: ExportInput): ExportOutput {
     redacted: opts.redact,
     exportedAt,
     warnings,
+    finalAnswerOnly: opts.include.finalAnswerOnly,
+    foldProcess: opts.include.foldProcess,
   })
   return {
     html: render.html,
