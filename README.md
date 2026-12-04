@@ -129,9 +129,44 @@ dsh plugin --profile web add github:unknown3310v0/dsh-share-html
 - **默认脱敏** —— API Key、令牌、私钥、邮箱、内网 IP 自动打码，支持不可逆哈希。
 - **零依赖安装** —— 发布物是预构建 JS，装的时候不需要构建，也不需要批准安装脚本。
 
-### 和同类 HTML 分享插件比
+### 和同类插件的区别：能复盘到多细
 
-同类插件大多带 `<script>` 或引 CDN 资源，本插件两者都没有 —— 这不只是"更快"，而是决定了文件能不能进得去：邮件网关、内网文档系统、终端安全软件都会拦带脚本的 HTML 附件。详细对比见 [INSTALL.md](INSTALL.md)。
+DSH 生态里做“把会话导出成 HTML”的至少有五家。**它们的共同点是“分享”：给一个人看结论。
+本插件的目标是“复盘”：事后能查清当时到底执行了什么命令、返回了什么、改了哪个文件的哪几行。**
+
+差别落在这三件事上，都按各家 README 的原话对照：
+
+| | 工具调用 | 工具结果 | 编辑文件 |
+|---|---|---|---|
+| **本插件（完整档）** | 名称 + **参数逐字段列出**（`command` / `path` / `query` …） | **全文**，长内容可续读 | 改动卡片，**点开看逐行 diff** |
+| [dsh-share](https://github.com/hellodigua/dsh-share) | 「保留 … **工具调用摘要**」 | — | — |
+| [dsh-session-share](https://github.com/osman3n/dsh-session-share) | 有（导出为转录稿） | 有 | 无 diff 预览 |
+| [dsh-plugin-session-share](https://github.com/cjxiao0718/dsh-plugin-session-share) | 有，可折叠 | 有 | 无 diff 预览 |
+| [dsh-session-share](https://github.com/PretttyC/dsh-session-share) | 有（转录稿） | 有 | 无 diff 预览 |
+
+具体到“当你需要复盘时”：
+
+- **命令参数不压缩。** `bash` 调用的 `command`、`read` 的 `path`、搜索的 `query` 都按字段逐条列出，
+  不是一行摘要。**打开工具卡片，看到的就是当时发出去的那条命令。**
+- **结果保留全文。** 「工具结果」开着时是完整输出；关掉才退化成一行 `共 N 行 / M 字符` 的摘要——
+  摘要是一种可选的裁剪，不是默认。
+- **文件改动能逐行看。** 轮次末尾的「已编辑 N 个文件」卡片点文件名，右侧滑出该文件的 unified diff，
+  带行号与增删配色。这是纯 CSS `:target` 实现的，**没有一行 JavaScript**。
+- **图片既在文件里，又不出网。** 用户上传的图和 AI 生成的图以缩略图内嵌（data URI），点击看大图。
+  产物仍然零外链、零网络请求，能原样发进企业邮件网关。
+
+> **客观说明，避免夸大**
+>
+> - 「零脚本、零外链」不是本插件独有：[dsh-session-share](https://github.com/osman3n/dsh-session-share)
+>   与 [dsh-session-share](https://github.com/PretttyC/dsh-session-share) 同样做到了。
+>   本插件的不同在于**在零外链的前提下仍然内嵌图片**——上述两家按各自 README，
+>   附件只显示名称与类型，或走 PNG 长图，不内嵌图片字节。
+> - 脱敏这件事 [dsh-plugin-session-share](https://github.com/cjxiao0718/dsh-plugin-session-share)
+>   做得更细：它公开了 12 条确定性规则清单。本插件提供开关与掩码模式，但不逐条公开。
+> - 若你要的是长图或 Markdown，[dsh-share](https://github.com/hellodigua/dsh-share) 更合适——
+>   它导出 PNG 与 Markdown，不是自包含 HTML。
+>
+> 以上均为各项目 README 的公开表述，核对时间 2026-12；细节请以对方仓库为准。
 
 ---
 
