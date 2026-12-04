@@ -110,7 +110,7 @@ git commit -am "release: v0.6.1" && git push origin main          # ④ 推远�
 
 ```bash
 # 1. 插件切回 npm 版本
-dsh plugin --profile web add dsh-share-html@0.6.0
+dsh plugin --profile web add dsh-share-html@0.7.0
 
 # 2. 配置回滚（去掉刚加的 hmr 段）
 cp ~/.dsh/profiles/web/cordis.patch.yml.bak-hmr-20261202-170333 \
