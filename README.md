@@ -4,7 +4,122 @@
 
 存档复盘、交付会话、贴进 wiki，都不用再截图拼接。
 
-![导出的 HTML 效果](assets/screenshot-export.png)
+---
+
+## 它解决什么问题
+
+日常用 DSH 排查问题、做分析、写方案，结果往往散在会话里。要把一次会话留存或交付出去时，常见做法都不太合适：
+
+| 常见做法 | 问题 |
+|---|---|
+| **截图** | 长会话要拼十几张图，还截不到折叠内容 |
+| **复制粘贴** | Markdown 粘出去格式全丢，表格和代码块散架 |
+| **共享会话链接** | 查看方也得登录 DSH，还得有对应权限 |
+
+装了本插件，点一下「分享」，拿到**一个 `.html` 文件**：
+
+- 可以归档，也可以直接发出去，**双击就能打开**
+- 对方**不用装任何东西，不用联网**
+- 排版、深浅色、代码高亮，跟原会话一模一样
+- API Key、邮箱、内网 IP **默认自动打码**
+
+---
+
+## 安装完是什么样
+
+装好并**重启 `dsh web`** 后，打开任意会话，顶部工具栏会多出一个 **「分享」** 按钮：
+
+![分享按钮的位置](assets/install-share-button.png)
+
+点它就会弹出导出面板，选好参数后直接下载。
+
+---
+
+## 导出来长什么样
+
+导出的文件用浏览器打开就是这个样子。下面是真实导出（1 轮 / 9 条消息 / 13 次工具调用，选「完整」档）：
+
+![导出效果](assets/screenshot-export.png)
+
+从这张图能看出几个关键设计：
+
+| 位置 | 说明 |
+|---|---|
+| **顶部摘要** | 轮次、消息数、工具调用数、导出时间、粒度、脱敏处数 —— 一眼知道文件里有什么 |
+| **右侧气泡** | 你的提问，原样保留，不解析 Markdown |
+| **左侧正文** | 模型回答，排版与 DSH 一致 |
+| **模型名** | 每条回答上方显示所用模型 |
+| **`bash` / `read` / `grep` 行** | 工具调用折成一行，**默认收起**，点开才看参数与结果 |
+| **表格与代码块** | Markdown 完整渲染，不丢格式 |
+
+工具调用默认收起这点很关键：上图那次会话有 13 次工具调用，收起后正文始终连贯可读；想查某个命令具体跑了什么，再点开那一行。
+
+### 一轮折叠：先看结论，需要时再展开
+
+每轮对话的顶部有一条折叠头，显示状态和耗时。默认收起 —— 长会话里你看到的始终是干净的正文：
+
+![折叠态：已完成，用时 14秒](assets/turn-collapsed.png)
+
+点一下，过程（思考、工具调用）就地展开，正文不动：
+
+![展开态：工具调用逐条列出](assets/turn-expanded.png)
+
+### 文件改动：点开右侧看 diff
+
+轮次末尾会有一张「已编辑 N 个文件 +x −y」的卡片：
+
+![改动卡片](assets/diff-drawer-closed.png)
+
+点文件名，右侧滑出改动抽屉，逐行显示增删：
+
+![diff 抽屉](assets/diff-drawer-open.png)
+
+抽屉是纯 CSS `:target` 实现的 —— **没有一行 JavaScript**，所以离线打开、进企业邮件网关都不受影响。
+
+想看完整一屏的效果：
+
+<details>
+<summary>展开查看整页（1280 × 3800）</summary>
+
+<br>
+
+<img src="assets/screenshot-export-full.png" alt="整页效果" width="760">
+
+</details>
+
+---
+
+## 安装
+
+```bash
+dsh plugin --profile web add dsh-share-html --config.minimumReleaseAge=0
+```
+
+装完**重启 `dsh web`**，打开任意会话，header 上就会出现「分享」按钮。
+
+> **`--config.minimumReleaseAge=0` 建议带上。** pnpm 默认会跳过「刚发布不久」的版本，
+> 不带这个参数可能装到上一个版本。详见 [INSTALL.md 的「装到旧版怎么办」](INSTALL.md)。
+
+<details>
+<summary>其他安装方式</summary>
+
+**从 GitHub Release 装**（预构建 tarball，不依赖 npm）：
+
+```bash
+dsh plugin --profile web add https://github.com/unknown3310v0/dsh-share-html/releases/latest/download/dsh-share-html.tgz
+```
+
+**从源码装**：
+
+```bash
+dsh plugin --profile web add github:unknown3310v0/dsh-share-html
+```
+
+</details>
+
+完整安装指引（含内网源、离线包、排错）见 **[INSTALL.md](INSTALL.md)**。
+
+---
 
 ## 为什么用它
 
@@ -14,36 +129,11 @@
 - **默认脱敏** —— API Key、令牌、私钥、邮箱、内网 IP 自动打码，支持不可逆哈希。
 - **零依赖安装** —— 发布物是预构建 JS，装的时候不需要构建，也不需要批准安装脚本。
 
-## 安装
+### 和同类 HTML 分享插件比
 
-> 完整安装指引（含排错、与同类插件的对比）见 **[INSTALL.md](INSTALL.md)**。
+同类插件大多带 `<script>` 或引 CDN 资源，本插件两者都没有 —— 这不只是"更快"，而是决定了文件能不能进得去：邮件网关、内网文档系统、终端安全软件都会拦带脚本的 HTML 附件。详细对比见 [INSTALL.md](INSTALL.md)。
 
-
-```bash
-dsh plugin --profile web add dsh-share-html --config.minimumReleaseAge=0
-```
-
-`--config.minimumReleaseAge=0` 建议带上：pnpm 默认会跳过刚发布不久的版本，
-不带这个参数可能装到上一个版本。装完**重启 `dsh web`**，打开任意会话，
-header 上会出现「分享」按钮。
-
-<details>
-<summary>其他安装方式</summary>
-
-从 GitHub Release（预构建 tarball，不依赖 npm）：
-
-```bash
-# 把 <版本> 换成 releases 页上的最新 tag，例如 v0.1.1
-dsh plugin --profile web add https://github.com/unknown3310v0/dsh-share-html/releases/download/<版本>/dsh-share-html-<版本去掉v>.tgz
-```
-
-可以直接从源码：
-
-```bash
-dsh plugin --profile web add github:unknown3310v0/dsh-share-html
-```
-
-</details>
+---
 
 ## 使用
 
@@ -68,7 +158,7 @@ dsh plugin --profile web add github:unknown3310v0/dsh-share-html
 | **思考过程** | 完全看不到模型推理 | 折叠的「思考过程」块，点开可见推理原文 |
 | **工具调用** | 整段工具交互消失 | 折叠的「工具名 + 参数摘要」 |
 | **工具结果** | 只留一行摘要（`共 3 行 / 52 字符`） | 结果正文全文 |
-| **附件** | 不显示文件条目 | 文件名 + 类型 + 大小（不含内容）|
+| **附件** | 不显示文件条目 | 文件名 + 类型 + 大小（不含内容） |
 | **模型信息** | 消息头部不显示模型名 | 消息头部左侧显示模型名 |
 
 > **关于「检索结果」和「深度研究」**：这两个开关曾经存在，v0.3.1 起已从界面上移除。
@@ -76,19 +166,6 @@ dsh plugin --profile web add github:unknown3310v0/dsh-share-html
 > 检索结果目前表现为普通的工具结果，深研过程也没有独立事件（DESIGN 记为待确认项 O2）。
 > 摆一个拨动后毫无变化的开关，比不摆更让人困惑，所以先收起；
 > 契约层仍然接受这两个字段（老客户端传过来不会报错），等 DSH 补上事件形态后加回界面即可。
-
-### 想看三档的实际差别
-
-打开 [示例对比页](docs/example-compare.html)：同一段会话（排查订单服务超时）用三档各导一次，并排展示。
-
-也可以单独打开：
-
-- [对话档](docs/example-conversation.html) —— 只有两轮问答
-- [过程档](docs/example-process.html) —— 多出思考、工具调用、附件；工具结果只剩一行摘要
-- [完整档](docs/example-full.html) —— 工具结果全文，消息头带模型名
-
-> 想直观看出区别，请用**用过工具**的会话（让模型读过文件、跑过命令）。只有纯问答的会话，
-> 大部分开关没有可显示的内容，三档看起来会几乎一样 —— 这是正确的，不是开关失灵。
 
 ### 选择轮次
 
@@ -115,13 +192,30 @@ dsh plugin --profile web add github:unknown3310v0/dsh-share-html
 
 关闭脱敏时，产物 meta 与页脚都会标记 `unredacted`，并且在弹窗里需要二次确认。
 
+### 想看三档的实际差别
+
+打开 **[示例对比页](docs/example-compare.html)**：同一段会话（排查订单服务超时）用三档各导一次，并排展示。
+
+也可以单独打开：
+
+- [对话档](docs/example-conversation.html) —— 只有两轮问答
+- [过程档](docs/example-process.html) —— 多出思考、工具调用、附件；工具结果只剩一行摘要
+- [完整档](docs/example-full.html) —— 工具结果全文，消息头带模型名
+
+> 想直观看出区别，请用**用过工具**的会话（让模型读过文件、跑过命令）。只有纯问答的会话，
+> 大部分开关没有可显示的内容，三档看起来会几乎一样 —— 这是正确的，不是开关失灵。
+
+---
+
 ## 产物长什么样
 
 - 单个 `.html` 文件，文件名 `share-{标题slug}-{id8}-{yyyymmdd-HHmm}.html`
 - 无 `<script>`、无 `<link>`、无 `<img>` 外链
 - 深浅主题跟随系统偏好
-- 文件附件只显示名称/类型/大小，不含字节内容
+- 文件附件只显示名称 / 类型 / 大小，不含字节内容
 - 每轮末尾的「已编辑 N 个文件 +x −y」摘要可展开查看逐文件行数（受上面的限制影响）
+
+---
 
 ## 已知限制
 
@@ -130,12 +224,14 @@ dsh plugin --profile web add github:unknown3310v0/dsh-share-html
 - **体积**：「完整」档产物中约 90% 是工具结果原文（这本就是该档的定义）。几十轮带大量工具调用的会话可到数百 KB；只要结论请选「对话」档。
 - **文件改动摘要受限于 Host 内存**：DSH 的 `workspace/changes` 事件只记录轮次号，改动明细缓存在 Host 进程内存里。重启 DSH 后再导出旧会话，这一块拿不到（此时不显示，而不是显示成「没有改动」）。
 
+---
+
 ## 开发
 
 ```bash
 npm install          # 只有一个 devDependency：esbuild
 npm run build        # 把 src/host 打包成 lib/kernel.js
-npm test             # 211 条测试
+npm test             # 230 条测试
 ```
 
 测试只需 Node 内置 `node:test`，但 `build` 需要 esbuild。
@@ -158,21 +254,28 @@ lib/
   index.js         Host 半：注册 /api/share-html/* 路由
   kernel.js        构建产物（勿手改）
   client.js        浏览器半：header 按钮 + 弹窗 + 下载
-test/              197 条测试
+test/              230 条测试
 scripts/
   build.mjs        内核打包
   snapshot-tokens.mjs  从 DSH 主题包抽取设计令牌
   replay.ts        拿真实会话日志回放
+  publish-npm.sh   发 npm 并校验 registry 上的包
+  release.sh       建 GitHub Release，资产取 npm 上那一份
 ```
 
 ⚠️ `lib/kernel.js` 是构建产物，改逻辑要改 `src/host/` 再重新 build。
 
 </details>
 
+---
+
 ## 相关文档
 
+- [INSTALL.md](./INSTALL.md) —— 安装指引：三种装法、排错、版本说明
 - [DESIGN.md](./DESIGN.md) —— 设计文档：需求、数据模型、阶段划分
-- [HANDOFF.md](./HANDOFF.md) —— 发布交接：路线、市场规则、已知缺口
+- [DEV.md](./DEV.md) —— 本地开发、热更新、发版流程
+- [CONVENTIONS.md](./CONVENTIONS.md) —— 提交与发版约定、踩坑记录
+- [KNOWN-ISSUES.md](./KNOWN-ISSUES.md) —— 已知问题清单
 
 ## 许可
 

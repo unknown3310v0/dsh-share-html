@@ -1,0 +1,13 @@
+
+# 标题用中文（type: 前缀保留英文），不超过 50 字，不加句号。
+#   feat: 新增 xxx            fix: 修掉 xxx
+#   docs: / chore: / test: / refactor: / perf: / revert:
+#   release: v0.7.0          （版本提交专用）
+#
+# 空一行，然后用中文写「为什么改 / 根因 / 怎么验证的」。diff 能回答改了什么，这里只答为什么。
+# 约定全文见 CONVENTIONS.md。
+#
+# ---- 提交前自查 ----
+#   1. git status --short      只包含本意要提交的文件（.scratch/ *.tgz 不入库）
+#   2. 改过 src/ 的，lib/kernel.js 已重新构建并一起提交
+#   3. 一条 commit 只做一件事
