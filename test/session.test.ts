@@ -153,6 +153,28 @@ test('M7 模型信息关掉后，模型名与耗时一起消失', async () => {
   assert.ok(main.includes('已完成'), '但折叠头的状态还在')
 })
 
+test('M7 对话档里逐个打开开关，正文都要有对应变化（端到端回归）', async () => {
+  const SAMPLE = sampleEvents()
+  const read = async (include: Record<string, boolean>) => {
+    const r = await renderForRequest(fakeCtx(SAMPLE), { sessionId: SESSION_ID, preset: 'conversation', include }, opts)
+    assert.ok(!('__error' in r), JSON.stringify(r))
+    return r.html.slice(r.html.indexOf('<main>'), r.html.indexOf('</main>'))
+  }
+  const clean = { reasoning: false, toolCalls: false, toolResults: false, files: false, modelMeta: false }
+  const zero = await read(clean)
+
+  const thinking = await read({ ...clean, reasoning: true })
+  assert.ok(thinking.includes('data-kind="reasoning"'), '打开思考过程要看得见')
+
+  const tools = await read({ ...clean, toolCalls: true })
+  assert.ok(tools.includes('data-kind="tool"'), '打开工具调用要看得见')
+
+  const meta = await read({ ...clean, modelMeta: true })
+  assert.ok(meta.includes('class="msg-model"'), '打开模型信息要看得见模型名')
+
+  assert.notEqual(zero, thinking)
+})
+
 test('M7 turns 过滤生效', async () => {
   const result = await renderForRequest(fakeCtx(twoTurnEvents()), { sessionId: SESSION_ID, preset: 'conversation', turns: [2] }, opts)
   assert.ok(!('__error' in result))

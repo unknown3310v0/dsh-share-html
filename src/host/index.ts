@@ -74,6 +74,10 @@ export function exportSession(input: ExportInput): ExportOutput {
     foldProcess: opts.include.foldProcess,
     // 耗时归「模型信息」：modelDuration 已由 normalizeInclude 收敛成 modelMeta。
     modelDuration: opts.include.modelDuration,
+    // 对话档的「只留最终答案」要能被用户的显式选择覆盖，
+    // 所以把这两个开关一并交给渲染层判定（见 html.ts 的 visibleRows）。
+    reasoning: opts.include.reasoning,
+    toolCalls: opts.include.toolCalls,
   })
   return {
     html: render.html,

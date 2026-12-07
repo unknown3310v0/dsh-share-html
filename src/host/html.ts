@@ -31,6 +31,15 @@ export interface RenderMeta {
   exportedAt?: number
   /** 只保留最终答案那一行，丢掉中间回复（对话档）。见 ShareInclude.finalAnswerOnly */
   finalAnswerOnly?: boolean
+  /**
+   * 用户是否打开了「思考过程」/「工具调用」。
+   *
+   * 用来判断对话档里「只留最终答案」还该不该生效：一旦用户手动要了过程，
+   * 就按时间线整段导出，否则刚打开的开关会被档位过滤掉，看起来毫无反应。
+   * 见下方 `visibleRows` 的判定。
+   */
+  reasoning?: boolean
+  toolCalls?: boolean
   /** 显示「已完成，用时」折叠头（完整档）。见 ShareInclude.foldProcess */
   foldProcess?: boolean
   /**
@@ -171,10 +180,17 @@ export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderRe
     // 轮末产出统一排在最后（与 DSH 的位置一致：整轮内容的末尾）
     rows.push(...tailRows)
 
-    // 对话档：只留最终答案，中间回复一并丢掉
+    // 对话档：只留最终答案，中间回复一并丢掉。
+    //
+    // **手动的逐项开关优先于档位的「只留最终答案」**：用户在对话档里打开了
+    // 思考过程 / 工具调用，说明他明确要看过程 —— 这时再把过程行按档位过滤掉，
+    // 开关就成了摆设（这正是「对话模式下拨开关预览没反应」的成因）。
+    // 所以这里不是「档位说了算」，而是「档位 + 用户的显式选择」一起说了算。
+    const userWantsProcess = meta.reasoning === true || meta.toolCalls === true
+    const dropMiddleReplies = meta.finalAnswerOnly === true && !userWantsProcess
     // 改动摘要与提问在**所有档位**都保留：它们是那次对话产出的东西，
     // 不算「过程」。对话档读者同样需要知道 AI 改了哪些文件。
-    const visibleRows = meta.finalAnswerOnly === true
+    const visibleRows = dropMiddleReplies
       ? rows.filter((r) => r.kind === 'answer' || r.kind === 'ask' || r.kind === 'changes')
       : rows
     const processRows = visibleRows.filter((r): r is Extract<TurnRow, { kind: 'process' }> => r.kind === 'process')

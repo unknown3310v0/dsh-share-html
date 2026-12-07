@@ -577,6 +577,43 @@ test('折叠：运行中轮次的「已用 X」也受模型信息控制，且不
   assert.match(offMain, /<\/details>\s*<div class="turn-flow">/)
 })
 
+test('对话档里打开过程开关后，过程行不能被「只留最终答案」吃掉', () => {
+  // 回归：对话档的 finalAnswerOnly 原本在渲染阶段无条件过滤过程行，
+  // 用户在对话档里打开「思考过程 / 工具调用」后预览毫无变化（开关像失灵）。
+  const base = { preset: 'conversation' as const, exportedAt: NOW, events: foldEvents() }
+  const read = (include: Record<string, boolean>) => {
+    const { html } = exportSession({ ...base, options: { include: { ...presetInclude('conversation'), ...include } } })
+    const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+    return { main, hasTool: main.includes('data-kind="tool"'), hasReply: main.includes('MIDDLE') }
+  }
+
+  const off = read({})
+  assert.equal(off.hasTool, false, '全程关掉时不应有工具卡')
+  assert.equal(off.hasReply, false, '对话档默认丢掉中间回复')
+
+  const tools = read({ toolCalls: true })
+  assert.equal(tools.hasTool, true, '打开工具调用后必须看得到工具卡')
+  assert.equal(tools.hasReply, true, '既然要看过程，中间回复也按时间线保留')
+
+  const thinking = read({ reasoning: true })
+  assert.equal(thinking.hasReply, true, '打开思考过程后同样按时间线整段导出')
+})
+
+test('对话档里打开模型信息：轮次头出现模型名', () => {
+  const events = [
+    { type: 'request/context', seq: 1, time: T0, data: { model: 'deepseek-v4.1-flash' } },
+    ...foldEvents(),
+  ]
+  const { html } = exportSession({
+    events: events.map((e, i) => ({ ...e, seq: i + 2 })),
+    preset: 'conversation',
+    exportedAt: NOW,
+    options: { include: { ...presetInclude('conversation'), modelMeta: true } },
+  })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  assert.ok(main.includes('class="msg-model"'), '打开模型信息后应显示模型名')
+})
+
 test('折叠：收起规则只隐藏过程组', () => {
   const { html } = exportSession({ events: foldEvents(), preset: 'full', exportedAt: NOW })
   assert.ok(html.includes('details.turn-process:not([open]) + .turn-flow > .turn-run'), '收起规则必须是相邻兄弟选择器')

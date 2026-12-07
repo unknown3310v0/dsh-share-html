@@ -271,3 +271,22 @@ test('开关：foldProcess 可以单独覆盖，且与 modelMeta 正交', () => 
   const noMeta = shareOptions('full', { include: { modelMeta: false } }).include
   assert.equal(noMeta.foldProcess, true, '关掉模型信息不该连折叠头一起关掉')
 })
+
+test('开关：对话档里打开思考/工具，过程行必须真的出现在正文里', () => {
+  const model = project(sampleEvents(), {})
+
+  const off = applySharePolicy(model, shareOptions('conversation')).model
+  assert.equal([...allBlocks(off)].some((b) => b.kind === 'reasoning'), false)
+  assert.equal([...allBlocks(off)].some((b) => b.kind === 'tool'), false)
+
+  for (const [key, kind] of [['reasoning', 'reasoning'], ['toolCalls', 'tool']] as const) {
+    const on = applySharePolicy(model, shareOptions('conversation', { include: { ...presetInclude('conversation'), [key]: true } })).model
+    assert.ok([...allBlocks(on)].some((b) => b.kind === kind), `对话档打开 ${key} 后模型里必须有 ${kind} 块`)
+  }
+})
+
+test('开关：只开工具结果不开工具调用时，没有工具块可挂结果', () => {
+  const model = project(sampleEvents(), {})
+  const out = applySharePolicy(model, shareOptions('conversation', { include: { ...presetInclude('conversation'), toolResults: true } })).model
+  assert.equal([...allBlocks(out)].some((b) => b.kind === 'tool'), false)
+})
