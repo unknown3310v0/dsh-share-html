@@ -2,7 +2,7 @@
 
 > 把 DSH 的一次对话导出成**单个 HTML 文件**，双击就能打开，观感与原会话一致。
 >
-> 适用版本：DSH `>= 0.2.0 < 0.3.0` ｜ 当前插件版本：`0.7.0`
+> 适用版本：DSH `>= 0.2.0 < 0.3.0` ｜ 当前插件版本：`0.7.1`
 
 ---
 
@@ -183,7 +183,7 @@ npm config set minimum-release-age 0
 | 你想做什么 | 用这条命令 |
 |---|---|
 | 装最新版（推荐） | `dsh plugin --profile web add dsh-share-html --config.minimumReleaseAge=0` |
-| 固定版本、可复现 | `dsh plugin --profile web add dsh-share-html@0.7.0` |
+| 固定版本、可复现 | `dsh plugin --profile web add dsh-share-html@0.7.1` |
 | 明确要旧版（不推荐） | `dsh plugin --profile web add dsh-share-html@0.4.1` |
 
 **看到 `@0.4.x` 之类的版本号出现在任何文档或同事的命令行里，都当作笔误。** 0.4.x 存在
@@ -206,7 +206,7 @@ dsh plugin --profile web add dsh-share-html --config.minimumReleaseAge=0 \
 
 ### 方式三：离线包（无内网 npm 权限时）
 
-向插件维护者索取 `dsh-share-html-0.7.0.tgz`，或从 GitHub Release 下载：
+向插件维护者索取 `dsh-share-html-0.7.1.tgz`，或从 GitHub Release 下载：
 
 ```
 https://github.com/unknown3310v0/dsh-share-html/releases
@@ -215,7 +215,7 @@ https://github.com/unknown3310v0/dsh-share-html/releases
 然后本地安装：
 
 ```bash
-dsh plugin --profile web add /path/to/dsh-share-html-0.7.0.tgz
+dsh plugin --profile web add /path/to/dsh-share-html-0.7.1.tgz
 ```
 
 ---

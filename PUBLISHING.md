@@ -66,7 +66,7 @@ curl -X PUT https://registry.npmmirror.com/dsh-share-html/sync
 用户这样装：
 
 ```bash
-dsh plugin --profile web add https://github.com/unknown3310v0/dsh-share-html/releases/download/v0.7.0/dsh-share-html-0.7.0.tgz
+dsh plugin --profile web add https://github.com/unknown3310v0/dsh-share-html/releases/download/v0.7.1/dsh-share-html-0.7.1.tgz
 ```
 
 ⚠️ 用 `latest/download/` 时**资产名不要带版本号**，否则下次发版就 404。
