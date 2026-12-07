@@ -72,7 +72,9 @@ test('M3 process 档有过程块但没有工具结果全文', () => {
   assert.ok(tool?.kind === 'tool')
   assert.ok(tool.result !== undefined, '摘要必须存在，让人知道有结果')
   assert.ok((tool.result?.length ?? 0) < 120, '过程档结果应被压成一行摘要')
-  assert.equal(tool.truncated, true)
+  // 摘要**不是**截断出来的半截正文：不带 truncated 标记，
+  // 否则渲染层会打出「内容已按所选粒度截断」，读者会以为结果被意外剪断。
+  assert.notEqual(tool.truncated, true, '摘要不该被标成「已截断」')
 })
 
 test('M3 full 档保留工具结果全文与模型标识', () => {
@@ -184,4 +186,88 @@ function* allBlocks(model: SessionModel): Generator<Block> {
 
 test('M3 时间戳常量未被误用', () => {
   assert.equal(typeof T0, 'number')
+})
+
+// ---------------------------------------------------------------------------
+// 开关语义（界面五行承诺的逐条实现，见 policy.ts 顶部表格）
+// ---------------------------------------------------------------------------
+
+/** 取出所有工具块。 */
+function tools(model: SessionModel) {
+  return [...allBlocks(model)].filter((b): b is Extract<Block, { kind: 'tool' }> => b.kind === 'tool')
+}
+
+test('开关：工具结果关掉时是「一行摘要」，不是正文也不是截断提示', () => {
+  const withBody = [...allBlocks(project(sampleEvents(), {}))]
+    .filter((b) => b.kind === 'tool')
+    .map((b) => (b.kind === 'tool' ? b.result ?? '' : ''))[0] ?? ''
+  for (const preset of ['process', 'full'] as const) {
+    const model = project(sampleEvents(), {})
+    const options = shareOptions(preset)
+    options.include.toolResults = false
+    const prunedModel = applySharePolicy(model, options).model
+    const tool = tools(prunedModel)[0]
+    assert.ok(tool?.result !== undefined)
+    assert.ok(tool.result.length < 120, `${preset} 档关掉工具结果后应是一行摘要`)
+    assert.notEqual(tool.result, withBody, `${preset} 档不该原样保留正文`)
+    assert.notEqual(tool.truncated, true, `${preset} 档摘要不该被标成截断`)
+  }
+})
+
+test('开关：完整档关掉工具结果，正文必须真的消失（不再静默无效）', () => {
+  const full = pruned('full')
+  const withBody = tools(full)[0]?.result ?? ''
+  assert.ok(withBody.length > 0)
+
+  const model = project(sampleEvents(), {})
+  const options = shareOptions('full')
+  options.include.toolResults = false
+  const out = applySharePolicy(model, options).model
+  const tool = tools(out)[0]
+  assert.ok(tool !== undefined, '工具卡片本身还在')
+  assert.notEqual(tool.result, withBody, '结果正文不该原样保留')
+  assert.match(tool.result ?? '', /共 \d+ 行/, '应换成一行摘要')
+})
+
+test('开关：关掉工具调用时整组工具都不进模型（不留「无卡片的结果」）', () => {
+  const model = project(sampleEvents(), {})
+  const options = shareOptions('full')
+  options.include.toolCalls = false
+  const out = applySharePolicy(model, options)
+  assert.equal(tools(out.model).length, 0)
+  assert.ok((out.stats.blocksDropped.tool ?? 0) > 0, '被丢掉的工具块要计入统计')
+})
+
+test('开关：关掉附件时图片一起消失（图片是附件的一种）', () => {
+  const include = shareOptions('full', { include: { files: false } }).include
+  assert.equal(include.images, false, 'images 必须跟着 files 归零')
+  const include2 = shareOptions('full', { include: { files: true } }).include
+  assert.equal(include2.images, true)
+})
+
+test('开关：images 不能单独打开 —— 请求里「关附件开图片」会被收敛成 False', () => {
+  const include = shareOptions('full', { include: { files: false, images: true } }).include
+  assert.equal(include.images, false, '自相矛盾的组合必须收敛，而不是原样透传')
+})
+
+test('开关：模型信息连耗时一起关（modelDuration 跟随 modelMeta）', () => {
+  const off = shareOptions('full', { include: { modelMeta: false } }).include
+  assert.equal(off.modelDuration, false, '关掉模型信息后不该还留着一个耗时')
+  const on = shareOptions('full').include
+  assert.equal(on.modelDuration, true)
+  // 反向也不行：不能只关耗时而保留模型名
+  assert.equal(shareOptions('full', { include: { modelDuration: false } }).include.modelDuration, true)
+})
+
+test('开关：对话档的「只留最终答案」是档位语义，覆盖不掉', () => {
+  assert.equal(shareOptions('conversation', { include: { finalAnswerOnly: false } }).include.finalAnswerOnly, true)
+  // 过程档 / 完整档可以自由打开
+  assert.equal(shareOptions('process', { include: { finalAnswerOnly: true } }).include.finalAnswerOnly, true)
+  assert.equal(shareOptions('full').include.finalAnswerOnly, false)
+})
+
+test('开关：foldProcess 可以单独覆盖，且与 modelMeta 正交', () => {
+  assert.equal(shareOptions('process', { include: { foldProcess: true } }).include.foldProcess, true)
+  const noMeta = shareOptions('full', { include: { modelMeta: false } }).include
+  assert.equal(noMeta.foldProcess, true, '关掉模型信息不该连折叠头一起关掉')
 })

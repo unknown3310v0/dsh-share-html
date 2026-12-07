@@ -203,6 +203,22 @@ main { display: flex; flex-direction: column; gap: 28px; }
 
 /* ---------- 文件元信息 ---------- */
 
+/*
+ * 用户消息里的图片容器（html.ts 里的 div.user-media）：
+ * 与气泡同侧对齐，里面再放 .images。没有它时缩略图会横跨整行，
+ * 把右侧对齐的用户消息撑成左对齐的块。
+ */
+.user-media {
+  display: flex;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+
+.user-media .images {
+  justify-content: flex-end;
+  margin: 0;
+}
+
 .files {
   display: flex;
   flex-wrap: wrap;
@@ -805,11 +821,15 @@ details.turn-process:not([open]) + .turn-flow > .turn-run { display: none; }
 /*
  * 放大层：默认不显示，:target 命中才铺满视口。
  * 用 fixed + 半透明底，把全图居中；关闭按钮指向不存在的锚点让 :target 失配。
+ *
+ * 层级：正文里的 details / 图片没有全局 z-index，但都可能带定位与背景色。
+ * 放大层必须压在所有正文内容之上（90 > diff 抽屉的 40），
+ * 否则从 diff 抽屉里点开的图片会被抽屉盖住一半。
  */
 .img-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 90;
   display: none;
   align-items: center;
   justify-content: center;

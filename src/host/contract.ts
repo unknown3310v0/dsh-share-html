@@ -29,11 +29,20 @@ export interface RenderIncludeRequest {
   toolResults?: boolean
   toolArgumentChars?: number
   toolResultChars?: number
+  /** 附件（文件元信息；图片是附件的一种，跟着它走） */
   files?: boolean
   deepResearch?: boolean
+  /** 模型名与耗时 */
   modelMeta?: boolean
-  /** 是否把图片（用户上传 / AI 产出 / 交付文件）内嵌成缩略图 */
+  /**
+   * 图片缩略图。**派生值**：只有 `files === true` 时这个开关才作数，
+   * 否则一律按 false 处理（见 policy.ts 的 normalizeInclude）。
+   */
   images?: boolean
+  /** 完整档的折叠头。可自由开关，与 modelMeta 正交 */
+  foldProcess?: boolean
+  /** 只留最终答案。对话档的档位语义，给了也解不开 */
+  finalAnswerOnly?: boolean
 }
 
 export interface RenderRequest {
@@ -90,7 +99,7 @@ function optionalCount(prefix: string, input: Record<string, unknown>, key: stri
 const INCLUDE_KEYS = [
   'reasoning', 'retrieval', 'toolCalls', 'toolResults',
   'toolArgumentChars', 'toolResultChars',
-  'files', 'deepResearch', 'modelMeta', 'images',
+  'files', 'deepResearch', 'modelMeta', 'images', 'foldProcess', 'finalAnswerOnly',
 ] as const
 
 const REQUEST_KEYS = [
@@ -143,7 +152,10 @@ export function parseRenderRequest(raw: unknown): RenderRequest {
     if (!isRecord(raw.include)) throw new ContractError('bad-include', 'include 必须是对象')
     rejectUnknown('include', raw.include, INCLUDE_KEYS)
     include = {}
-    for (const key of ['reasoning', 'retrieval', 'toolCalls', 'toolResults', 'files', 'deepResearch', 'modelMeta'] as const) {
+    for (const key of [
+      'reasoning', 'retrieval', 'toolCalls', 'toolResults',
+      'files', 'deepResearch', 'modelMeta', 'images', 'foldProcess', 'finalAnswerOnly',
+    ] as const) {
       const value = optionalBoolean('include', raw.include, key)
       if (value !== undefined) include[key] = value
     }
@@ -151,8 +163,9 @@ export function parseRenderRequest(raw: unknown): RenderRequest {
     if (argChars !== undefined) include.toolArgumentChars = argChars
     const resChars = optionalCount('include', raw.include, 'toolResultChars', MAX_ARG_CHARS)
     if (resChars !== undefined) include.toolResultChars = resChars
-    const images = optionalBoolean('include', raw.include, 'images')
-    if (images !== undefined) include.images = images
+    // images 只会收「仍然以 files 为真」的值：图片是附件的一种，
+    // 不接受「关掉附件但保留图片」这种自相矛盾的请求（详见 policy.normalizeInclude）。
+    if (include.images === true && include.files === false) include.images = false
     // fileBytes 是硬约束，客户端不该传；传了就被 rejectUnknown 挡掉
   }
 

@@ -33,6 +33,14 @@ export interface RenderMeta {
   finalAnswerOnly?: boolean
   /** 显示「已完成，用时」折叠头（完整档）。见 ShareInclude.foldProcess */
   foldProcess?: boolean
+  /**
+   * 轮次头是否显示耗时（「已完成，用时」/ 运行中的「已用」）。
+   *
+   * 与 `modelMeta` 联动：调用方传 `modelMeta && modelDuration` 得出的值
+   * （见 policy.normalizeInclude）。缺省按 true —— 直接调用 renderHtml 的
+   * 老代码（单测、回放脚本）行为不变。
+   */
+  modelDuration?: boolean
   /** 时区标识，用于把时间显示成本地格式 */
   timeZone?: string
   /** 语言 */
@@ -54,6 +62,7 @@ export interface RenderResult {
 
 /** 主入口：纯函数，同一输入永远产出同一 HTML（时间由 meta 注入）。 */
 export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderResult {
+  resetDomIds()
   const started = performanceNow()
   const warnings: string[] = [...(meta.warnings ?? [])]
   const version = meta.version ?? '0.1.0'
@@ -176,7 +185,9 @@ export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderRe
       ? `<header class="msg-head"><span class="msg-model">${turnModels.map(esc).join(' · ')}</span></header>\n`
       : ''
     const attrs = turn.status === 'open' ? ' data-status="open"' : ''
-    const banner = turn.status === 'open' ? renderOpenBanner(turn, meta.exportedAt) : ''
+    // 耗时归「模型信息」管：modelMeta 关掉时折叠头 / 运行横幅都不出时间。
+    const showDuration = meta.modelDuration !== false
+    const banner = turn.status === 'open' ? renderOpenBanner(turn, meta.exportedAt, showDuration) : ''
 
     // 过程组渲染：本轮先不做工具分组，工具直接展开成各自的卡片
     const renderRun = (row: Extract<TurnRow, { kind: 'process' }>): string => {
@@ -212,8 +223,12 @@ export function renderHtml(model: SessionModel, meta: RenderMeta = {}): RenderRe
       .filter(Boolean)
       .join('\n')
 
+    // 顺序很关键：折叠头必须**紧挨着** `.turn-flow`。
+    // 收起时靠 `details:not([open]) + .turn-flow > .turn-run` 隐藏过程组，
+    // 中间夹一条运行中横幅就会让相邻兄弟选择器失配 —— 折叠头点了没反应。
+    // 所以横幅放在折叠头**之前**（与 msg-head 同层，都在折叠块外面）。
     body.push(`<article class="msg" data-role="assistant"${attrs}>
-${head}${banner}${renderTurnProcessHeader(turn, toolCount, processRows.length)}
+${head}${banner}${renderTurnProcessHeader(turn, toolCount, processRows.length, showDuration)}
 <div class="turn-flow">
 ${flow}
 </div>
@@ -346,8 +361,8 @@ function buildFooter(input: {
  * DSH 在运行中显示的是带流光动画的计时器（RunningStatus + TextShimmer），
  * 静态产物没有动画，用纯文字表达同样的信息。
  */
-function renderOpenBanner(turn: Turn, now: number | undefined): string {
-  const elapsed = turn.startedAt !== undefined && now !== undefined && now > turn.startedAt
+function renderOpenBanner(turn: Turn, now: number | undefined, showDuration: boolean): string {
+  const elapsed = showDuration && turn.startedAt !== undefined && now !== undefined && now > turn.startedAt
     ? formatElapsed(now - turn.startedAt)
     : undefined
   const time = elapsed === undefined ? '' : `<span class="open-elapsed">已用 ${esc(elapsed)}</span>`
@@ -383,14 +398,18 @@ type TurnRow =
 /**
  * 折叠头：「已完成，用时 2分26秒」。
  *
- * 注意它**不包裹**内容区 —— 与 .turn-flow 是兄弟。
+ * 注意它**不包裹**内容区 —— 与 .turn-flow 是兄弟，且必须是**紧邻**的那个兄弟。
  * 收起时靠 CSS 的 `details:not([open]) + .turn-flow > .turn-run` 只隐藏过程组，
  * 回复行与最终答案不受影响（对齐 DSH 的 foldedReplies: 'all'）。
+ * 所以调用方只能在折叠头**之前**插别的块（消息头、运行横幅），不能插在中间。
+ *
+ * `showDuration` 为 false 时只显示状态（已完成 / 已中断 / 出错），不带时间 ——
+ * 这是「模型信息」关闭时的形态。
  */
-function renderTurnProcessHeader(turn: Turn, toolCount: number, runCount: number): string {
+function renderTurnProcessHeader(turn: Turn, toolCount: number, runCount: number, showDuration = true): string {
   const stopped = turn.endReason === 'aborted' || turn.endReason === 'interrupted'
   const failed = turn.endReason === 'error'
-  const elapsed = turn.startedAt !== undefined && turn.endedAt !== undefined
+  const elapsed = showDuration && turn.startedAt !== undefined && turn.endedAt !== undefined
     ? Math.max(1000, turn.endedAt - turn.startedAt)
     : undefined
   const duration = elapsed === undefined || stopped || failed ? undefined : formatDuration(elapsed)
@@ -735,11 +754,26 @@ function renderImages(images: EmbeddedImage[]): string {
   return `<div class="images">\n${thumbs}\n</div>\n${lightboxes}`
 }
 
-/** 全局图片序号，保证同一产物里 id 唯一。 */
+/**
+ * 图片序号：保证**同一份产物**里 id 唯一。
+ *
+ * 每次 `renderHtml()` 开始时由 `resetDomIds()` 归零 —— 宿主进程是常驻的，
+ * 同一进程里先后渲染两份会话时，模块级计数器若只增不减，第二次的 id 会和
+ * 第一次错开，看起来「能用」但测试不可复现。归零后同一输入永远产出同一 HTML。
+ */
 let imageCounter = 0
 function nextImageId(): string {
   imageCounter += 1
   return `img-${String(imageCounter)}`
+}
+
+/** 改动摘要的序号，用来生成抽屉的 DOM id（同一份产物里必须唯一，理由同上）。 */
+let changeCounter = 0
+
+/** 一份产物的 DOM id 起点：每次渲染前归零，保证 id 在同一文档内唯一且可复现。 */
+function resetDomIds(): void {
+  imageCounter = 0
+  changeCounter = 0
 }
 
 /**
@@ -829,9 +863,6 @@ ${missingNote}
 </details>
 ${drawers.join('\n')}`
 }
-
-/** 改动摘要的序号，用来生成抽屉的 DOM id（同一份产物里必须唯一）。 */
-let changeCounter = 0
 
 /**
  * 渲染一个文件的 diff 抽屉 —— 纯 CSS 的右侧预览。

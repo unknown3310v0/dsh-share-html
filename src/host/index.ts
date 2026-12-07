@@ -68,8 +68,12 @@ export function exportSession(input: ExportInput): ExportOutput {
     redacted: opts.redact,
     exportedAt,
     warnings,
+    // 三个「形态」开关由 include 决定，**放在 meta 之后**：调用方不该通过
+    // meta 绕过策略层直接改形态，否则界面开关与产物又会对不上。
     finalAnswerOnly: opts.include.finalAnswerOnly,
     foldProcess: opts.include.foldProcess,
+    // 耗时归「模型信息」：modelDuration 已由 normalizeInclude 收敛成 modelMeta。
+    modelDuration: opts.include.modelDuration,
   })
   return {
     html: render.html,

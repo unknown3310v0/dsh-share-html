@@ -137,13 +137,27 @@ interface ShareOptions {
     toolResults: boolean        // 工具结果正文
     toolArgumentChars: number   // 参数截断长度
     files: boolean              // 文件列表与元信息
-    fileBytes: false            // 恒为 false（v1 不支持内嵌）
+    fileBytes: false            // 恒为 false（v1 不内嵌文件字节；图片缩略图另算，见 images）
     deepResearch: boolean       // 深研/超智能体过程
-    modelMeta: boolean          // 模型名与耗时
+    modelMeta: boolean          // 模型名与耗时（耗时 = modelDuration，派生自它）
+    modelDuration: boolean      // 派生值：恒等于 modelMeta，别单独拨
+    images: boolean             // 派生值：恒等于 files（图片是附件的一种）
+    finalAnswerOnly: boolean    // 对话档的档位语义，解不开
+    foldProcess: boolean        // 完整档的折叠头，与 modelMeta 正交
   }
   redact: boolean               // 默认 true
 }
 ```
+
+**派生与语义规则（`policy.normalizeInclude()` 强制，不靠界面自觉）：**
+
+| 规则 | 原因 |
+|---|---|
+| `images === files` | 图片是附件的一种；否则「附件不含内容」这句承诺会落空 |
+| `modelDuration === modelMeta` | 耗时属于模型信息；曾出现开关只管模型名、耗时永远可见的错位 |
+| `presetInclude('conversation').finalAnswerOnly` 恒为 true | 档位语义，覆盖不掉 |
+| `toolCalls === false` ⇒ 工具结果整块不进模型 | 结果没有卡片可挂，留着就是一段没有出处的正文 |
+| `toolResults === false` ⇒ 结果换成 `summarize()` 的一行摘要 | 不是截断的半截正文，也不打「已截断」标记 |
 
 ### 4.3 恒不可导出（硬约束）
 

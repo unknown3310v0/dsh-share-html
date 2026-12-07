@@ -49,6 +49,20 @@ test('M8 拒绝未知字段（含 fileBytes 这类硬约束）', () => {
   assert.throws(() => parseRenderRequest({ ...OK, include: { fileBytes: true } }), /fileBytes/)
 })
 
+test('M8 include 接受 foldProcess / finalAnswerOnly（与策略层的键一致）', () => {
+  const req = parseRenderRequest({ ...OK, include: { foldProcess: true, finalAnswerOnly: true } })
+  assert.deepEqual(req.include, { foldProcess: true, finalAnswerOnly: true })
+  assert.throws(() => parseRenderRequest({ ...OK, include: { foldProcess: 'yes' } }), /布尔值/)
+})
+
+test('M8 「关附件开图片」这种自相矛盾的组合被收敛成 False', () => {
+  const req = parseRenderRequest({ ...OK, include: { files: false, images: true } })
+  assert.equal(req.include?.images, false, '图片是附件的一种，不能脱离附件单独存在')
+  // 附件开着时照常接受
+  const ok = parseRenderRequest({ ...OK, include: { files: true, images: true } })
+  assert.equal(ok.include?.images, true)
+})
+
 test('M8 include 逐项类型校验', () => {
   const req = parseRenderRequest({ ...OK, include: { reasoning: true, toolResults: false } })
   assert.deepEqual(req.include, { reasoning: true, toolResults: false })

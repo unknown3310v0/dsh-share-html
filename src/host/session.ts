@@ -26,7 +26,7 @@ import {
   type TurnSummary,
   type TurnsResponse,
 } from './contract.ts'
-import { presetInclude, type Preset, type ShareOptions } from './policy.ts'
+import { presetInclude, shareOptions, type Preset } from './policy.ts'
 import { VERSION } from './index.ts'
 
 /** DSH 会话事件的最小形状（readSession 的返回值经 JSON 化后就是这个）。 */
@@ -160,10 +160,20 @@ export async function renderForRequest(
 
     const changes = await collectChanges(ctx, request.sessionId, truncatedEvents)
 
+    // 把请求里的逐项开关解析成一份自洽的 include（派生值、档位语义都在这里收敛）。
+    // 图片与折叠头的判定都基于它 —— 不要直接看 request.include，那里可能缺键。
+    const include = shareOptions(request.preset as Preset, {
+      ...(request.turns !== undefined ? { turns: request.turns } : {}),
+      ...(request.include ? { include: request.include } : {}),
+      ...(request.redact !== undefined ? { redact: request.redact } : {}),
+    }).include
+
     // 图片：先投影一次找出所有图片引用，再统一抓缩略图。
     // 之所以要「投影两次」：引用散落在用户附件、助手块、工具结果三处，
     // 只有走完 project 才知道有哪些；而 project 是纯函数，跑两遍很便宜。
-    const wantImages = request.include?.images !== false
+    // 图片跟着「附件」开关走（policy 已把 images 收敛成 files），
+    // 关掉附件时连抓都不抓 —— 省掉一轮附件解码。
+    const wantImages = include.images
     let images: EmbeddedImage[] = []
     let deliverableImages = new Map<string, EmbeddedImage>()
     if (wantImages) {
@@ -185,15 +195,17 @@ export async function renderForRequest(
       }
     }
 
-    const shareOptions: Partial<ShareOptions> = {}
-    if (request.turns !== undefined) shareOptions.turns = request.turns
-    if (request.include) shareOptions.include = { ...presetInclude(request.preset as Preset), ...request.include } as ShareOptions['include']
-    if (request.redact !== undefined) shareOptions.redact = request.redact
-
     const out = exportSession({
       events: truncatedEvents,
       preset: request.preset as Preset,
-      options: shareOptions,
+      // 把解算后的 include 原样交给内核：exportSession 会再归一化一次（幂等），
+      // 但派生值（images / modelDuration）与档位语义在这里就已经定稿，
+      // 不会出现「抓图时按开、渲染时按关」这种两套判定。
+      options: {
+        ...(request.turns !== undefined ? { turns: request.turns } : {}),
+        include,
+        ...(request.redact !== undefined ? { redact: request.redact } : {}),
+      },
       redactOptions: {
         mode: request.redactMode ?? 'mask',
         email: request.redactEmail ?? true,

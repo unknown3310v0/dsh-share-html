@@ -11,6 +11,7 @@ import {
   toRawEvents,
   type HostContext,
 } from '../src/host/session.ts'
+import { presetInclude } from '../src/host/policy.ts'
 import { sampleEvents, twoTurnEvents, T0 } from './fixtures.ts'
 
 const SESSION_ID = 'session-792b2f36-bf84-41ee'
@@ -113,6 +114,43 @@ test('M7 include 覆盖档位生效', async () => {
   )
   assert.ok(!('__error' in result))
   assert.ok(!result.html.includes('data-kind="tool"'), '关掉 toolCalls 后不应出现工具卡片')
+})
+
+test('M7 foldProcess 真的生效：完整档有折叠头，过程档没有', async () => {
+  const full = await renderForRequest(fakeCtx(sampleEvents()), { sessionId: SESSION_ID, preset: 'full' }, opts)
+  assert.ok(!('__error' in full))
+  assert.ok(full.html.includes('class="turn-process"'), '完整档应渲染折叠头')
+  assert.ok(full.html.includes('class="turn-flow"'))
+
+  const proc = await renderForRequest(fakeCtx(sampleEvents()), { sessionId: SESSION_ID, preset: 'process' }, opts)
+  assert.ok(!('__error' in proc))
+  assert.equal(proc.html.includes('class="turn-process"'), false, '过程档不该有折叠头')
+})
+
+test('M7 执行卸载（不传可选服务、不注入 changes）不崩，且 foldProcess 照样成立', async () => {
+  // fakeCtx 没有 attachments / workspaceChanges / logger：走的是「服务缺失」分支
+  const result = await renderForRequest(fakeCtx(sampleEvents()), { sessionId: SESSION_ID, preset: 'full' }, opts)
+  assert.ok(!('__error' in result), JSON.stringify(result))
+  assert.ok(result.html.includes('class="turn-process"'))
+})
+
+test('M7 模型信息关掉后，模型名与耗时一起消失', async () => {
+  const on = await renderForRequest(fakeCtx(sampleEvents()), { sessionId: SESSION_ID, preset: 'full' }, opts)
+  assert.ok(!('__error' in on))
+  assert.ok(on.html.includes('msg-model'), '完整档默认带模型名')
+  assert.ok(on.html.includes('用时'), '完整档默认带耗时')
+
+  const off = await renderForRequest(
+    fakeCtx(sampleEvents()),
+    { sessionId: SESSION_ID, preset: 'full', include: { modelMeta: false } },
+    opts,
+  )
+  assert.ok(!('__error' in off))
+  // 只看正文区：类名在 <style> 里永远存在，不能拿整份产物判有无
+  const main = off.html.slice(off.html.indexOf('<main>'), off.html.indexOf('</main>'))
+  assert.equal(main.includes('class="msg-model"'), false, '关掉后不该有模型名')
+  assert.equal(main.includes('用时'), false, '关掉后不该有耗时')
+  assert.ok(main.includes('已完成'), '但折叠头的状态还在')
 })
 
 test('M7 turns 过滤生效', async () => {

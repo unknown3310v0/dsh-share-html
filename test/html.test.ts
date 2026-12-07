@@ -543,6 +543,40 @@ test('折叠：完整档有折叠头，结构与 DSH 平级一致', () => {
   assert.ok(/已完成，用时 <span class="tp-num">2<\/span>分<span class="tp-num">26<\/span>秒/.test(main), '应显示 2分26秒')
 })
 
+test('折叠：「已完成，用时」归模型信息管 —— 关掉就不出时间，但状态还在', () => {
+  const on = exportSession({ events: foldEvents(), preset: 'full', exportedAt: NOW })
+  assert.ok(on.html.includes('用时 '), '打开时应有耗时')
+
+  const off = exportSession({
+    events: foldEvents(), preset: 'full', exportedAt: NOW,
+    options: { include: { modelMeta: false } },
+  })
+  const main = off.html.slice(off.html.indexOf('<main>'), off.html.indexOf('</main>'))
+  const summary = /<summary>([\s\S]*?)<\/summary>/.exec(main)?.[1] ?? ''
+  assert.equal(summary.includes('用时'), false, '关掉模型信息后折叠头不该带用时')
+  assert.equal(main.includes('class="tp-num"'), false, '不该残留时间数字')
+  assert.ok(summary.includes('已完成'), '状态本身要留着')
+})
+
+test('折叠：运行中轮次的「已用 X」也受模型信息控制，且不能打断折叠结构', () => {
+  // 没有 turn/end 的轮次：status=open，渲染「进行中 · 已用 X」横幅
+  const openTurn = foldEvents().filter((e) => e.type !== 'turn/end')
+  const on = exportSession({ events: openTurn, preset: 'full', exportedAt: T0 + 65000 })
+  const onMain = on.html.slice(on.html.indexOf('<main>'), on.html.indexOf('</main>'))
+  assert.ok(onMain.includes('已用'), '打开时运行横幅给已用时间')
+  // 结构：折叠头必须紧挨 turn-flow，否则收起选择器会失配
+  assert.match(onMain, /<\/details>\s*<div class="turn-flow">/, '横幅不能插在折叠头与内容区之间')
+
+  const off = exportSession({
+    events: openTurn, preset: 'full', exportedAt: T0 + 65000,
+    options: { include: { modelMeta: false } },
+  })
+  const offMain = off.html.slice(off.html.indexOf('<main>'), off.html.indexOf('</main>'))
+  assert.equal(offMain.includes('已用'), false, '关掉模型信息后不该显示已用时间')
+  assert.ok(offMain.includes('进行中'), '但「进行中」本身还在')
+  assert.match(offMain, /<\/details>\s*<div class="turn-flow">/)
+})
+
 test('折叠：收起规则只隐藏过程组', () => {
   const { html } = exportSession({ events: foldEvents(), preset: 'full', exportedAt: NOW })
   assert.ok(html.includes('details.turn-process:not([open]) + .turn-flow > .turn-run'), '收起规则必须是相邻兄弟选择器')
@@ -734,16 +768,28 @@ test('图片：拿不到内嵌数据时退回元信息卡片', () => {
   assert.ok(main.includes('IMG'), '应退回 IMG 元信息卡片')
 })
 
-test('图片：images 开关关闭时不渲染', () => {
+test('图片：关掉「附件」开关后缩略图与字节一起消失', () => {
+  // 图片是附件的一种 —— 界面上没有独立的图片开关（policy 把 images 收敛成 files）
   const { html } = exportSession({
     events: imageEvents(), preset: 'full', exportedAt: NOW,
     projectOptions: { images: embedded() },
-    options: { include: { ...presetInclude('full'), images: false } },
+    options: { include: { ...presetInclude('full'), files: false } },
   })
   const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
-  assert.equal(main.includes('class="img-thumb"'), false, '开关关闭后不该有缩略图')
+  assert.equal(main.includes('class="img-thumb"'), false, '关掉附件后不该有缩略图')
   // data URI 也不能出现（别名无关，锁到实际字节）
   assert.equal(main.includes('iVBORw0KGgo'), false, '关掉后不该内嵌任何图片字节')
+})
+
+test('图片：就算请求里硬塞 images:true，附件关了图片也不出现', () => {
+  const { html } = exportSession({
+    events: imageEvents(), preset: 'full', exportedAt: NOW,
+    projectOptions: { images: embedded() },
+    // 自相矛盾的组合：策略层负责收敛，测试锁住这个承诺
+    options: { include: { ...presetInclude('full'), files: false, images: true } as never },
+  })
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'))
+  assert.equal(main.includes('class="img-thumb"'), false)
 })
 
 test('图片：真实用户上传结构（image 在前、text 在后）能渲染缩略图', () => {

@@ -9,6 +9,20 @@
  *
  * 裁剪在**块粒度**而非文本粒度：一个块要么留要么删，
  * 避免出现「删了一半的思考」这种读起来像被截断的产物。
+ *
+ * **开关语义（界面上的五行承诺，逐条对应本文件）：**
+ *
+ * | 开关 | 打开 | 关闭 |
+ * |---|---|---|
+ * | 思考过程 | reasoning 块（折叠） | reasoning 块整块消失 |
+ * | 工具调用 | 工具卡片（名字 + 参数） | 工具卡片整组消失（结果无处可挂，一并消失） |
+ * | 工具结果 | 结果正文 | 只留一行摘要（行数 / 字符数） |
+ * | 附件 | 文件名 + 类型（图片为缩略图） | 文件卡片与图片缩略图一起消失 |
+ * | 模型信息 | 轮次头的模型名 + 耗时 | 两者一起消失 |
+ *
+ * 派生关系只有两条，都由这里强制（不靠界面自觉）：
+ * - `images` 恒等于 `files` ── 图片是附件的一种，不是第五类内容；
+ * - `modelDuration` 恒等于 `modelMeta` ── 耗时属于「模型信息」。
  */
 
 import type { Block, Message, SessionModel, ToolCallBlock, Turn } from './model.ts'
@@ -20,7 +34,12 @@ export interface ShareInclude {
   reasoning: boolean
   /** 检索结果 */
   retrieval: boolean
-  /** 工具调用名称/参数 */
+  /**
+   * 工具调用名称/参数。
+   *
+   * 关掉时**整组工具（调用 + 结果）都不进模型**：结果没有卡片可挂，
+   * 留着只会让读者看到一段没有任何出处的正文。界面据此把「工具结果」置灰。
+   */
   toolCalls: boolean
   /** 工具结果正文（false 时只保留状态与一行摘要） */
   toolResults: boolean
@@ -28,35 +47,50 @@ export interface ShareInclude {
   toolArgumentChars: number
   /** 工具结果截断长度（字符）。0 表示不截断 */
   toolResultChars: number
-  /** 文件列表与元信息 */
+  /**
+   * 文件列表与元信息（附件）。
+   *
+   * 图片缩略图也归这里 —— 图片是「附件」的一种。**看 `images` 字段会失真**：
+   * 真正生效的永远是 `images === files`，由 `normalizeInclude()` 强制。
+   */
   files: boolean
   /** 文件字节——v1 恒为 false，仅作为显式声明存在 */
   fileBytes: false
   /** 深研/超智能体过程 */
   deepResearch: boolean
-  /** 模型名与耗时 */
+  /** 模型名与耗时（轮次头左侧的模型名 + 「已完成，用时 X」） */
   modelMeta: boolean
   /**
    * 是否内嵌图片缩略图。
    *
+   * **派生值**：渲染时一律用 `images && files`（等价于恒等于 `files`）。
    * 内嵌会让产物变大（缩略图约 20-48KB/张，全图另算 2MB 总预算），
-   * 但读者能直接看到图 —— 比一个 `IMG` 文字标签有用得多。
-   * 关掉后退回元信息卡片。
+   * 关掉「附件」就同时关掉图片 —— 界面上没有独立的图片开关。
    */
   images: boolean
   /**
+   * 轮次头是否显示耗时（「已完成，用时」/ 运行中的「已用」）。
+   *
+   * **派生值**：渲染时一律用 `modelDuration && modelMeta`（等价于恒等于 `modelMeta`）。
+   * 耗时是模型信息的一部分，不该有一个能单独关掉它的隐藏开关。
+   */
+  modelDuration: boolean
+  /**
    * 只用「最终答案」那一行，丢掉中间回复。
    *
-   * 对话档打开：读者要的是「最后说了什么」。
-   * 过程档 / 完整档关闭：中间回复是时间线的一部分，必须保留
-   * （对齐 DSH 的 foldedReplies: 'all' —— 回复永远可见）。
+   * 对话档的**档位语义**（DESIGN 4.2）：读者要的是「最后说了什么」。
+   * 档位给了 true 就解不开 —— 把它改成 false 等于把中间过程偷偷加回来；
+   * 过程档 / 完整档本来就没有这层语义，开关可自由覆盖
+   * （对齐 DSH 的 foldedReplies: 'all' / 'final'）。
    */
   finalAnswerOnly: boolean
   /**
    * 是否显示「已完成，用时 X」折叠头，让读者能把过程收起来。
    *
-   * 只有完整档打开：这个档位的定位是「完整还原 DSH 的观感」，包含折叠交互。
-   * 过程档关闭：该档就是为了直接看过程，再加一层折叠反而多一次点击。
+   * 完整档默认打开：这个档位的定位是「完整还原 DSH 的观感」，包含折叠交互。
+   * 过程档默认关闭：该档就是为了直接看过程，再加一层折叠反而多一次点击。
+   * 与「模型信息」正交 —— 折叠头是过程容器，耗时是它的一种内容，
+   * 两者都不由对方开关决定。
    */
   foldProcess: boolean
 }
@@ -85,6 +119,7 @@ export function presetInclude(preset: Preset): ShareInclude {
         fileBytes: false,
         deepResearch: false,
         modelMeta: false,
+        modelDuration: false,
         finalAnswerOnly: true,
         foldProcess: false,
         images: true,
@@ -102,6 +137,7 @@ export function presetInclude(preset: Preset): ShareInclude {
         fileBytes: false,
         deepResearch: true,
         modelMeta: false,
+        modelDuration: false,
         finalAnswerOnly: false,
         foldProcess: false,
         images: true,
@@ -118,6 +154,7 @@ export function presetInclude(preset: Preset): ShareInclude {
         fileBytes: false,
         deepResearch: true,
         modelMeta: true,
+        modelDuration: true,
         finalAnswerOnly: false,
         foldProcess: true,
         images: true,
@@ -125,18 +162,31 @@ export function presetInclude(preset: Preset): ShareInclude {
   }
 }
 
+/**
+ * 把派生值收敛成唯一真相，并把硬约束钉死。
+ *
+ * - `images` ← `files`、`modelDuration` ← `modelMeta`：界面只拨 `files` / `modelMeta`，
+ *   渲染只认这两个。即便老客户端或手工请求把 `images: true` 和 `files: false` 一起送进来，
+ *   结果也不会自我矛盾（开关说「不带附件」，预览里却有图）。
+ * - `fileBytes` 恒为 false（DESIGN 4.3 硬约束，不提供开关）。
+ *
+ * 纯函数，不改入参；调用方拿到的永远是自洽的一份。
+ */
+export function normalizeInclude(include: ShareInclude): ShareInclude {
+  return {
+    ...include,
+    fileBytes: false,
+    images: include.files,
+    modelDuration: include.modelMeta,
+  }
+}
+
 /** 用档位生成一份完整选项，再按需覆盖。 */
 export function shareOptions(preset: Preset, overrides: Partial<ShareOptions> = {}): ShareOptions {
-  const base: ShareOptions = {
-    preset,
-    turns: null,
-    include: presetInclude(preset),
-    redact: true,
-  }
-  const include = { ...base.include, ...(overrides.include ?? {}) }
-  delete (include as { fileBytes?: unknown }).fileBytes
-  include.fileBytes = false
-  return { ...base, ...overrides, preset, include }
+  const include = normalizeInclude({ ...presetInclude(preset), ...(overrides.include ?? {}) })
+  // 对话档的「只留最终答案」是档位语义，解不开（见 ShareInclude.finalAnswerOnly）
+  if (presetInclude(preset).finalAnswerOnly) include.finalAnswerOnly = true
+  return { preset, turns: null, redact: true, ...overrides, include }
 }
 
 export interface PolicyStats {
@@ -202,10 +252,6 @@ export function applySharePolicy(model: SessionModel, options: ShareOptions): Po
   }
 }
 
-function normalizeInclude(include: ShareInclude): ShareInclude {
-  return { ...include, fileBytes: false }
-}
-
 function pruneMessage(msg: Message, include: ShareInclude, stats: PolicyStats): Message | null {
   const blocks: Block[] = []
   for (const block of msg.blocks) {
@@ -235,13 +281,14 @@ function pruneBlock(block: Block, include: ShareInclude, stats: PolicyStats): Bl
       return include.retrieval ? block : null
 
     case 'files':
-      if (!include.files) return null
-      // 只保留元信息。v1 不支持内嵌字节（DESIGN 4.2：fileBytes 恒为 false），
-      // 模型里本来也没有字节，这里不做任何裁剪。
-      return { kind: 'files', files: block.files }
+      // 「附件」关掉就整块消失。只保留元信息：v1 不支持内嵌字节
+      // （DESIGN 4.3：fileBytes 恒为 false），模型里也没有字节，这里不做裁剪。
+      return include.files ? { kind: 'files', files: block.files } : null
 
     case 'images':
-      // 图片是内容而非过程：开关关掉就不渲染
+      // 图片是附件的一种：跟着「附件」开关走（images 已由 normalizeInclude 收敛成 files）。
+      // 与用户上传图片内嵌在一起的是「不含内容」的承诺 —— 缩略图是图本身，
+      // 所以关掉附件时它必须一起消失，否则开关承诺就落空了。
       return include.images ? block : null
 
     case 'deliverables':
@@ -289,12 +336,13 @@ function pruneBlock(block: Block, include: ShareInclude, stats: PolicyStats): Bl
             stats.truncated += 1
           }
         } else {
-          // 过程档：只留一行摘要，让读者知道「这个工具干了什么规模的活」
+          // 「工具结果」关掉：只留一行摘要，让读者知道「这个工具干了什么规模的活」。
+          // 摘要由 summarize() 生成 —— **不是**被截断的半截正文，也**不设**
+          // out.truncated：那个标记会让渲染层打出「内容已按所选粒度截断」，
+          // 读者会以为结果是被意外剪断的，而这里其实是开关的既定行为。
           out.result = summarize(block.result)
-          out.truncated = true
         }
       }
-      if (block.truncated && !include.toolResults) out.truncated = true
       return out
     }
   }
