@@ -1,5 +1,9 @@
 # dsh-share-html
 
+[![CI](https://github.com/unknown3310v0/dsh-share-html/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/unknown3310v0/dsh-share-html/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/dsh-share-html.svg)](https://www.npmjs.com/package/dsh-share-html)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/unknown3310v0/dsh-share-html/blob/main/LICENSE)
+
 **[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 会话导出插件** —— 把一次对话导出成**单个自包含 HTML 文件**，观感与原会话一致，双击即可离线打开。
 
 存档复盘、交付会话、贴进 wiki，都不用再截图拼接。
@@ -283,7 +287,7 @@ DSH 生态里做“把会话导出成 HTML”的至少有五家。**它们的共
 ```bash
 npm install          # 只有一个 devDependency：esbuild
 npm run build        # 把 src/host 打包成 lib/kernel.js
-npm test             # 230 条测试
+npm test             # 258 条测试
 ```
 
 测试只需 Node 内置 `node:test`，但 `build` 需要 esbuild。
@@ -306,7 +310,7 @@ lib/
   index.js         Host 半：注册 /api/share-html/* 路由
   kernel.js        构建产物（勿手改）
   client.js        浏览器半：header 按钮 + 弹窗 + 下载
-test/              230 条测试
+test/              258 条测试
 scripts/
   build.mjs        内核打包
   snapshot-tokens.mjs  从 DSH 主题包抽取设计令牌
@@ -328,6 +332,10 @@ scripts/
 - [DEV.md](./DEV.md) —— 本地开发、热更新、发版流程
 - [CONVENTIONS.md](./CONVENTIONS.md) —— 提交与发版约定、踩坑记录
 - [KNOWN-ISSUES.md](./KNOWN-ISSUES.md) —— 已知问题清单
+- [PUBLISHING.md](./PUBLISHING.md) —— 发布与 GitHub Release
+- [CONTRIBUTING.md](./CONTRIBUTING.md) —— 贡献流程与 CI 约定
+- [SECURITY.md](./SECURITY.md) —— 安全问题报告
+- [docs/MARKET.md](./docs/MARKET.md) —— 插件市场条目与更新
 
 ## 许可
 
