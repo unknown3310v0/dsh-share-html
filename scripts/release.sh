@@ -5,7 +5,7 @@
 #   ./scripts/release.sh                    # 发当前 package.json 版本的 Release
 #   ./scripts/release.sh --dry-run          # 只演练，不建 release、不上传
 #   ./scripts/release.sh --notes-file x.md  # 用指定文件当 release 说明
-#   ./scripts/release.sh --regenerate-notes # 丢弃已有 .out/RELEASE.md，重新生成
+#   ./scripts/release.sh --regenerate-notes # 兼容旧用法：重新生成自动说明
 #   ./scripts/release.sh --publish          # 先跑 scripts/publish-npm.sh 再建 Release
 #
 # 认证二选一：
@@ -23,13 +23,14 @@ cd "$(dirname "$0")/.."
 DRY=0
 NOTES=""
 REGEN=0
+CUSTOM_NOTES=0
 DO_PUBLISH=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run)          DRY=1 ;;
     --regenerate-notes) REGEN=1 ;;
     --publish)          DO_PUBLISH=1 ;;
-    --notes-file)       NOTES="${2:?--notes-file 后面要跟文件路径}"; shift ;;
+    --notes-file)       NOTES="${2:?--notes-file 后面要跟文件路径}"; CUSTOM_NOTES=1; shift ;;
     -h|--help)          sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "!! 未知参数：$1（--help 看用法）"; exit 2 ;;
   esac
@@ -43,6 +44,11 @@ VERSION=$(node -p "require('./package.json').version")
 TAG="v$VERSION"
 TGZ="$NAME-$VERSION.tgz"
 [ -n "$NOTES" ] || NOTES=".out/RELEASE.md"
+# 自动说明必须每次从当前版本重新生成。0.8.0 就踩过：.out/RELEASE.md 里
+# 还是上一个版本的说明，脚本见文件存在就复用，结果 Release 页面挂错内容。
+if [ "$CUSTOM_NOTES" -eq 0 ]; then
+  REGEN=1
+fi
 
 echo "==> $NAME@$VERSION"
 echo "    tag   $TAG"
