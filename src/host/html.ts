@@ -11,6 +11,7 @@
 
 import type { Block, EmbeddedImage, Message, SessionModel, ToolCallBlock } from './model.ts'
 import { renderMarkdown, esc, safeHref } from './md.ts'
+import { mathCss } from './math-assets.ts'
 import { themeCss } from './theme.ts'
 import { THEME_VERSION } from './tokens.generated.ts'
 
@@ -286,6 +287,9 @@ function buildDocument(input: {
   const title = model.title || 'Untitled session'
   const exportedAt = meta.exportedAt ?? model.exportedAt
   const metaWarnings = warnings.length ? warnings.join('; ') : 'none'
+  // body 里只有 KaTeX 能产生真实的 class="katex" 标签；模型文本都经过 esc()。
+  // 没有公式的导出不注入任何数学资产，体积与之前完全一致。
+  const usesMath = body.includes('<span class="katex"')
 
   const chips: string[] = []
   chips.push(`<span class="chip">${esc(String(stats.turns))} 轮</span>`)
@@ -317,7 +321,7 @@ function buildDocument(input: {
 <meta name="robots" content="noindex, nofollow">
 <title>${esc(title)}</title>
 <style>
-${themeCss()}</style>
+${themeCss()}${usesMath ? mathCss() : ''}</style>
 </head>
 <body>
 <div class="doc">

@@ -11,11 +11,13 @@
  * - 不产生任何行内事件属性、不产生 `<script>`。
  *
  * 支持范围（DESIGN 5.4）：标题、列表（含嵌套与任务列表）、表格、引用、
- * 围栏代码、行内代码、链接、粗体/斜体/删除线、分隔线。
- * 不支持（也不打算支持）：raw HTML、脚注、数学公式、HTML 注释。
+ * 围栏代码、行内代码、链接、粗体/斜体/删除线、分隔线、数学公式。
+ * 数学公式在导出时用 KaTeX 预渲染成静态 HTML；解析失败的公式回退成源文本。
+ * 不支持（也不打算支持）：raw HTML、脚注、HTML 注释。
  */
 
 import { highlightCode, LANG_LABEL } from './highlight.ts'
+import { renderMath } from './math.ts'
 
 export interface RenderMarkdownOptions {
   /** 表格是否允许出现（某些紧凑场景关闭）；默认允许 */
@@ -81,7 +83,23 @@ export function renderMarkdown(source: string, options: RenderMarkdownOptions = 
         i++
       }
       i++ // 跳过闭合围栏
+      // ```math 围栏：DSH 把它当块级公式渲染；解析失败时退回普通代码块
+      if (lang === 'math') {
+        const math = renderMath(body.join('\n'), true)
+        if (math) {
+          out.push(math)
+          continue
+        }
+      }
       out.push(renderCodeBlock(body.join('\n'), lang))
+      continue
+    }
+
+    // ---- 块级数学 ----
+    const displayMath = tryReadDisplayMath(lines, i)
+    if (displayMath) {
+      out.push(displayMath.html)
+      i = displayMath.next
       continue
     }
 
@@ -142,6 +160,8 @@ export function renderMarkdown(source: string, options: RenderMarkdownOptions = 
       if (/^(\s*)([-*+]|\d{1,9}[.)])\s+/.test(cur)) break
       if (/^\s{0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/.test(cur)) break
       if (opts.tables && i + 1 < lines.length && isTableHeaderRow(cur, lines[i + 1] ?? '')) break
+      // 段中遇到块级公式（$$ / \[）先收口段落；无效的尝试交给下一轮段落处理
+      if (para.length && /^\s*(?:\$\$|\\\[)/.test(cur)) break
       para.push(cur)
       i++
     }
@@ -263,6 +283,11 @@ function parseList(lines: string[], start: number, opts: Required<RenderMarkdown
       task = `<span class="task-box${taskMatch[1] === ' ' ? '' : ' task-done'}" aria-hidden="true"></span>`
       text = taskMatch[2] ?? ''
     }
+    // 列表项第一行以块级公式开头（如 `- \[` / `- $$`）：交给块级渲染处理
+    if (/^\s*(?:\$\$|\\\[)/.test(text)) {
+      const body = renderMarkdown([text, ...rest].join('\n'), opts)
+      return `<li>${task}${body}</li>`
+    }
     const tail = rest.length ? renderMarkdown(rest.join('\n'), opts) : ''
     return `<li>${task}${inline(text, opts)}${tail}</li>`
   })
@@ -371,26 +396,271 @@ function tryTable(
 }
 
 // ---------------------------------------------------------------------------
+// 数学公式：识别与块级读取
+// ---------------------------------------------------------------------------
+
+interface MathSpan {
+  html: string
+  end: number
+}
+
+interface DisplayMathRead {
+  html: string
+  next: number
+}
+
+/**
+ * 读一个块级公式：`$$…$$` 或 `\[…\]`。
+ *
+ * 口径尽量对齐 DSH 的 MarkdownText：
+ * - 块级公式从「段落可以开始的位置」开始，可以跨行、跨空行；
+ * - 闭合分隔符必须结束它所在的行，后面跟着正文时按普通段落处理；
+ * - 只认恰好两个 `$`，`$$$` 不开启公式；
+ * - KaTeX 解析失败时不消费这一行，交给普通 Markdown 逻辑回退成源文本。
+ */
+function tryReadDisplayMath(lines: string[], start: number): DisplayMathRead | null {
+  const line = lines[start] ?? ''
+  const open = /^(\s*)(\$\$|\\\[)(.*)$/.exec(line)
+  if (!open) return null
+  const opener = open[2] ?? ''
+  const after = open[3] ?? ''
+  if (opener === '$$' && after.startsWith('$')) return null
+
+  const closeDelim = opener === '$$' ? '$$' : '\\]'
+  const findClose = opener === '$$' ? findDoubleDollarClose : findBracketClose
+
+  const sameLine = findClose(after, 0)
+  if (sameLine === -2) return null
+  if (sameLine >= 0) {
+    if (after.slice(sameLine + closeDelim.length).trim()) return null
+    const html = renderMath(after.slice(0, sameLine), true)
+    return html ? { html, next: start + 1 } : null
+  }
+
+  const body: string[] = [after]
+  let j = start + 1
+  let trailing = ''
+  let found = false
+  while (j < lines.length) {
+    const current = lines[j] ?? ''
+    const idx = findClose(current, 0)
+    if (idx === -2) return null
+    if (idx >= 0) {
+      body.push(current.slice(0, idx))
+      trailing = current.slice(idx + closeDelim.length)
+      found = true
+      break
+    }
+    body.push(current)
+    j++
+  }
+  if (!found || trailing.trim()) return null
+  const html = renderMath(body.join('\n'), true)
+  return html ? { html, next: j + 1 } : null
+}
+
+// ---------------------------------------------------------------------------
+// 数学公式：行内识别
+// ---------------------------------------------------------------------------
+
+function runLength(src: string, index: number, ch: string): number {
+  let n = 0
+  while (src[index + n] === ch) n++
+  return n
+}
+
+/** 当前位置的字符是否被奇数个反斜杠转义。 */
+function isEscapedAt(src: string, index: number): boolean {
+  let backslashes = 0
+  for (let i = index - 1; i >= 0 && src[i] === '\\'; i--) backslashes++
+  return backslashes % 2 === 1
+}
+
+function findNextUnescapedDollar(src: string, from: number): number {
+  for (let i = from; i < src.length; i++) {
+    if (src[i] === '$' && !isEscapedAt(src, i)) return i
+  }
+  return -1
+}
+
+/**
+ * 找块级 `$$` 的闭合位置。
+ * 返回 -1 表示没有闭合，-2 表示遇到了比开分隔符更长的 `$$$`（本次尝试作废）。
+ */
+function findDoubleDollarClose(src: string, from: number): number {
+  let i = from
+  while (i < src.length) {
+    if (src[i] === '$' && !isEscapedAt(src, i)) {
+      const run = runLength(src, i, '$')
+      if (run === 2) return i
+      if (run > 2) return -2
+      i += run
+      continue
+    }
+    i++
+  }
+  return -1
+}
+
+function findBracketClose(src: string, from: number): number {
+  for (let i = from; i < src.length - 1; i++) {
+    if (src[i] === '\\' && src[i + 1] === ']' && !isEscapedAt(src, i)) return i
+  }
+  return -1
+}
+
+/** DSH 的单 `$` 邻接规则：ASCII 字母、数字、反引号、反斜杠不能贴在分隔符外侧。 */
+function isDollarOpenBlocked(src: string, index: number): boolean {
+  const prev = src[index - 1]
+  return prev !== undefined && /[A-Za-z0-9`\\]/.test(prev)
+}
+
+function isDollarCloseBlocked(src: string, index: number): boolean {
+  const next = src[index + 1]
+  if (next === undefined) return false
+  // 行尾的反斜杠不拦截（DSH 的例外）
+  if (next === '\\') return index + 2 < src.length
+  return /[A-Za-z0-9`]/.test(next)
+}
+
+/** 参考 NebulaCoder 的启发式：`$5~$10` 这类金额区间的第一个 `$` 不算公式。 */
+function isLikelyCurrencyRangeDollar(content: string, nextChar: string | undefined): boolean {
+  const stripped = content.trim()
+  if (!stripped) return false
+  if (!/^\d[\d,.]*\s*[~～-]\s*$/.test(stripped)) return false
+  return nextChar !== undefined && /\d/.test(nextChar)
+}
+
+/** 参考 NebulaCoder：`$...$` / `$…$` 是占位符，不是公式。 */
+function isLikelyPlaceholderDollar(content: string): boolean {
+  const stripped = content.trim()
+  return /^(?:\.{3,}|…+)$/.test(stripped)
+}
+
+function tryInlineDollar(src: string, open: number, run: number): MathSpan | null {
+  if (run === 1) {
+    if (isDollarOpenBlocked(src, open)) return null
+    const close = findNextUnescapedDollar(src, open + 1)
+    if (close === -1) return null
+    // DSH：开头的单 `$` 由它之后第一个未转义的 `$` 决定；遇到 `$$` 则本次尝试失败
+    if (runLength(src, close, '$') !== 1) return null
+    if (isDollarCloseBlocked(src, close)) return null
+    const content = src.slice(open + 1, close)
+    if (isLikelyCurrencyRangeDollar(content, src[close + 1])) return null
+    if (isLikelyPlaceholderDollar(content)) return null
+    const html = renderMath(content, false)
+    return html ? { html, end: close + 1 } : null
+  }
+
+  const close = findDoubleDollarClose(src, open + 2)
+  if (close < 0) return null
+  const content = src.slice(open + 2, close)
+  const html = renderMath(content, false)
+  return html ? { html, end: close + 2 } : null
+}
+
+function tryInlineParen(src: string, open: number): MathSpan | null {
+  for (let i = open + 2; i < src.length - 1; i++) {
+    if (src[i] === '\\' && src[i + 1] === ')' && !isEscapedAt(src, i)) {
+      const html = renderMath(src.slice(open + 2, i), false)
+      return html ? { html, end: i + 2 } : null
+    }
+  }
+  return null
+}
+
+/** 行内代码：找与开头等长的闭合反引号串。找不到返回 -1。 */
+function findCodeSpanClose(src: string, open: number, run: number): number {
+  let i = open + run
+  while (i < src.length) {
+    if (src[i] === '`') {
+      const n = runLength(src, i, '`')
+      if (n === run) return i
+      i += n
+    } else {
+      i++
+    }
+  }
+  return -1
+}
+
+// ---------------------------------------------------------------------------
 // 行内
 // ---------------------------------------------------------------------------
 
 /**
  * 行内渲染顺序：
- * 1. 先把行内代码抠出来占位（代码里的 `*` 不该变成斜体）
+ * 1. 扫描出行内代码和数学公式，替换为占位符（代码/公式里的 `*` 不该变成斜体）
  * 2. 其余文本整体转义
  * 3. 在转义后的文本上应用行内标记（此时文本里不可能再有原始 `<` `>`）
- * 4. 把代码占位换回
+ * 4. 把占位符换回
+ *
+ * 代码与公式必须在同一遍扫描里按出现顺序识别：公式里可以出现反引号
+ * （Markdown 标记在公式内属于 TeX），代码里也可以出现 `$`，谁先出现谁优先。
  */
 function inline(text: string, opts: Required<RenderMarkdownOptions>): string {
-  const codes: string[] = []
-  const PLACEHOLDER = '\u0000C'
+  const rendered: string[] = []
+  const PLACEHOLDER = '\u0000H'
+  let work = ''
+  let i = 0
 
-  // 行内代码：`code` 与 ``code with ` inside``
-  let work = text.replace(/(`+)([\s\S]*?)\1/g, (_m, _ticks: string, body: string) => {
-    const idx = codes.length
-    codes.push(`<code>${esc(body.replace(/^ | $/g, ''))}</code>`)
-    return `${PLACEHOLDER}${idx}\u0000`
-  })
+  const protect = (html: string): void => {
+    const idx = rendered.length
+    rendered.push(html)
+    work += `${PLACEHOLDER}${idx}\u0000`
+  }
+
+  while (i < text.length) {
+    const ch = text[i] ?? ''
+
+    if (ch === '`') {
+      const run = runLength(text, i, '`')
+      const close = findCodeSpanClose(text, i, run)
+      if (close !== -1) {
+        const body = text.slice(i + run, close).replace(/^ | $/g, '')
+        protect(`<code>${esc(body)}</code>`)
+        i = close + run
+      } else {
+        work += text.slice(i, i + run)
+        i += run
+      }
+      continue
+    }
+
+    if (ch === '$') {
+      const run = runLength(text, i, '$')
+      if (run === 1 || run === 2) {
+        const span = tryInlineDollar(text, i, run)
+        if (span) {
+          protect(span.html)
+          i = span.end
+          continue
+        }
+      }
+      work += text.slice(i, i + run)
+      i += run
+      continue
+    }
+
+    // `\$` 是字面美元符号：不进入公式，也不保留反斜杠
+    if (ch === '\\' && text[i + 1] === '$' && !isEscapedAt(text, i)) {
+      work += '$'
+      i += 2
+      continue
+    }
+
+    if (ch === '\\' && text[i + 1] === '(' && !isEscapedAt(text, i)) {
+      const span = tryInlineParen(text, i)
+      if (span) {
+        protect(span.html)
+        i = span.end
+        continue
+      }
+    }
+
+    work += ch
+    i++
+  }
 
   work = esc(work)
 
@@ -426,8 +696,8 @@ function inline(text: string, opts: Required<RenderMarkdownOptions>): string {
   work = work.replace(/(^|[^\w_])_([^_\n]+)_(?![\w])/g, '$1<em>$2</em>')
   work = work.replace(/~~([^~]+)~~/g, '<del>$1</del>')
 
-  // 还原行内代码
-  work = work.replace(new RegExp(`${PLACEHOLDER}(\\d+)\\u0000`, 'g'), (_m, idx: string) => codes[Number(idx)] ?? '')
+  // 还原行内代码与公式
+  work = work.replace(new RegExp(`${PLACEHOLDER}(\\d+)\\u0000`, 'g'), (_m, idx: string) => rendered[Number(idx)] ?? '')
 
   return work
 }

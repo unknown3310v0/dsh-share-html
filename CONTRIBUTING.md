@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-- Node.js 24（CI 使用）；只需一个 devDependency：`esbuild`
+- Node.js 24（CI 使用）；devDependencies：`esbuild`、`katex`（固定 0.18.7）
 
 ```bash
 npm ci
@@ -14,7 +14,7 @@ npm test
 
 ## 提交前检查
 
-- [ ] `npm test` 通过（当前 258 条）
+- [ ] `npm test` 通过（当前 275 条）
 - [ ] `npm run build` 后生成文件没有遗漏
 - [ ] 涉及导出 HTML、脱敏或界面行为时，已在 DSH 中人工验证
 - [ ] 不提交 `.npmrc`、token、私钥或未脱敏的真实会话内容

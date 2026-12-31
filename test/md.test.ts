@@ -208,6 +208,114 @@ test('M5 未闭合围栏不吞掉后面的内容也不崩', () => {
 })
 
 // ---------------------------------------------------------------------------
+// 数学公式
+// ---------------------------------------------------------------------------
+
+test('M5 数学：行内 $…$ 渲染为 KaTeX 静态 HTML', () => {
+  const html = renderMarkdown('能量 $E = mc^2$ 守恒')
+  assert.ok(html.includes('<span class="katex">'))
+  assert.ok(html.includes('<annotation encoding="application/x-tex">E = mc^2</annotation>'))
+  assert.ok(!html.includes('$E = mc^2$'))
+})
+
+test('M5 数学：\\(…\\) 与 $$…$$ 行内公式', () => {
+  const html = renderMarkdown('行内 \\(\\frac{a}{b}\\) 与 $$x$$')
+  assert.equal((html.match(/class="katex"/g) ?? []).length, 2)
+  assert.ok(!html.includes('katex-display'))
+})
+
+test('M5 数学：块级 $$…$$ 与 \\[…\\]', () => {
+  const a = renderMarkdown('$$\n\\int_0^1 x^2 dx = \\frac{1}{3}\n$$')
+  assert.ok(a.includes('class="katex-display"'))
+  assert.ok(a.includes('display="block"'))
+  const b = renderMarkdown('\\[\n\\sum_{i=1}^n i\n\\]')
+  assert.ok(b.includes('class="katex-display"'))
+})
+
+test('M5 数学：```math 围栏渲染为块级公式', () => {
+  const html = renderMarkdown('```math\n\\alpha + \\beta\n```')
+  assert.ok(html.includes('class="katex-display"'))
+  assert.ok(!html.includes('code-block'))
+})
+
+test('M5 数学：`math` 围栏解析失败回退成代码块', () => {
+  const html = renderMarkdown('```math\n\\badcommand\n```')
+  assert.ok(html.includes('code-block'))
+  assert.ok(html.includes('MATH'))
+  assert.ok(!html.includes('class="katex"'))
+})
+
+test('M5 数学：金额、shell 变量、转义与行内代码里的 $ 不渲染', () => {
+  const html = renderMarkdown('$5 and $10；US$18；$HOME/bin:$PATH；\\$5；`$x$`')
+  assert.ok(!html.includes('class="katex"'))
+  assert.ok(html.includes('$5 and $10'))
+  assert.ok(html.includes('$HOME/bin:$PATH'))
+  assert.ok(html.includes('；$5；'))
+  assert.ok(!html.includes('\\$5'))
+  assert.ok(html.includes('<code>$x$</code>'))
+})
+
+test('M5 数学：代码围栏里的 $ 不渲染', () => {
+  const html = renderMarkdown('```\n$x^2$\n```')
+  assert.ok(!html.includes('class="katex"'))
+  assert.ok(html.includes('$x^2$'))
+})
+
+test('M5 数学：公式里的 Markdown 标记按 TeX 处理', () => {
+  const html = renderMarkdown('$A ** B ** C$ 与 $x ~~ y$')
+  assert.equal((html.match(/class="katex"/g) ?? []).length, 2)
+  assert.ok(!html.includes('<strong>'))
+  assert.ok(!html.includes('<del>'))
+  // 公式里出现反引号时是 TeX，不是行内代码
+  const backtick = renderMarkdown('$$`1`$$')
+  assert.ok(backtick.includes('class="katex-display"'))
+  assert.ok(!backtick.includes('<code>'))
+})
+
+test('M5 数学：$$$ 不是公式', () => {
+  assert.ok(!renderMarkdown('$$$10$$$').includes('class="katex"'))
+  assert.ok(!renderMarkdown('$$$$\nx\n$$$$').includes('class="katex"'))
+})
+
+test('M5 数学：解析失败回退源文本，后续公式仍可识别', () => {
+  const bad = renderMarkdown('$\\badcommand$ 结束')
+  assert.ok(!bad.includes('class="katex"'))
+  assert.ok(bad.includes('\\badcommand'))
+
+  // 与 DSH 一致：失败的 `$` 当作文本，后面的 `$ x $` 仍可成为公式
+  const partial = renderMarkdown('$\\frac{$ x $')
+  assert.ok(partial.includes('class="katex"'))
+  assert.ok(partial.includes('$\\frac{'))
+  assert.ok(partial.includes('<annotation encoding="application/x-tex"> x </annotation>'))
+})
+
+test('M5 数学：公式里的危险命令不会产生真实链接或图片', () => {
+  const html = renderMarkdown('$\\href{javascript:alert(1)}{x}$ 与 $\\includegraphics{https://evil.example/x.png}$')
+  assert.ok(html.includes('class="katex"'))
+  assert.ok(!/<a\s/i.test(html))
+  assert.ok(!/<img\b/i.test(html))
+  assert.ok(!/href="javascript:/i.test(html))
+  assert.ok(!/src="https?:/i.test(html))
+})
+
+test('M5 数学：表格、引用、列表里的公式', () => {
+  assert.ok(renderMarkdown('| 公式 |\n|---|\n| $x^2$ |').includes('class="katex"'))
+  assert.ok(renderMarkdown('> $$\n> x^2\n> $$').includes('class="katex-display"'))
+  assert.ok(renderMarkdown('- 项\n  $$\n  y^2\n  $$').includes('class="katex-display"'))
+  const head = renderMarkdown('- $$\n  x^2\n  $$')
+  assert.ok(head.includes('class="katex-display"'))
+  assert.ok(!head.includes('<li>$$'))
+  assert.ok(renderMarkdown('- \\[\n  x^2\n  \\]').includes('class="katex-display"'))
+})
+
+test('M5 数学：段落中间的块级公式会结束当前段落', () => {
+  const html = renderMarkdown('段落一行\n$$\nx^2\n$$\n段落二行')
+  assert.ok(html.includes('<p>段落一行</p>'))
+  assert.ok(html.includes('class="katex-display"'))
+  assert.ok(html.includes('<p>段落二行</p>'))
+})
+
+// ---------------------------------------------------------------------------
 // 高亮
 // ---------------------------------------------------------------------------
 

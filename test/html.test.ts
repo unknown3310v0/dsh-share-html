@@ -10,7 +10,8 @@ import { exportSession } from '../src/host/index.ts'
 import { formatBytes, formatTime, renderHtml, shareFilename, slugify } from '../src/host/html.ts'
 import { TOKENS } from '../src/host/tokens.generated.ts'
 import { iterBlocks } from '../src/host/model.ts'
-import { sampleEvents, twoTurnEvents, T0 } from './fixtures.ts'
+import type { RawEvent } from '../src/host/events.ts'
+import { mathEvents, sampleEvents, twoTurnEvents, T0 } from './fixtures.ts'
 
 const TZ = 'Asia/Shanghai'
 const NOW = Date.UTC(2026, 10, 25, 9, 30) // 2026-11-25 17:30 +08:00
@@ -44,6 +45,65 @@ test('M6 零外链：不引 CDN / 字体 / 图片 / 样式表', () => {
   const httpCount = (html.match(/https?:\/\//g) ?? []).length
   const hrefCount = (html.match(/href="https?:\/\//g) ?? []).length
   assert.equal(httpCount, hrefCount, '存在非链接形式的 http 引用')
+})
+
+test('M6 数学：公式预渲染并内联字体，仍是零脚本零外链', () => {
+  const { html } = build('full', mathEvents())
+  assert.ok(html.includes('<span class="katex"'))
+  assert.ok(html.includes('class="katex-display"'))
+  assert.equal(html.match(/<script/gi), null, '出现了 script')
+  assert.equal(html.match(/<link\b/gi), null, '出现了 <link>')
+  assert.equal(html.match(/<img\b/gi), null, '出现了 <img>')
+  assert.equal(html.match(/@import/gi), null, 'CSS 里出现了 @import')
+  assert.equal(html.match(/url\(\s*['"]?https?:/gi), null, 'CSS 里出现了远程 url()')
+  assert.equal(html.match(/url\(fonts\//gi), null, '字体仍是外链路径')
+  assert.equal((html.match(/@font-face/g) ?? []).length, 20, 'KaTeX 字体应有 20 个 face')
+  assert.equal((html.match(/data:font\/woff2;base64,/g) ?? []).length, 20, 'woff2 应全部内联')
+  // 唯一的 http 只允许是 MathML / SVG 的 XML 命名空间，不是资源加载
+  for (const url of html.match(/https?:\/\/[^\s"'<>]+/g) ?? []) {
+    assert.match(url, /^http:\/\/www\.w3\.org\/(?:1998\/Math\/MathML|2000\/svg)$/)
+  }
+  // 金额与行内代码保持原样，不触发公式渲染
+  assert.ok(html.includes('$5 and $10'))
+  assert.ok(html.includes('<code>$x$</code>'))
+})
+
+test('M6 数学：不含公式时不注入 KaTeX 资产', () => {
+  const { html } = build('full')
+  assert.ok(!html.includes('class="katex"'))
+  assert.ok(!html.includes('@font-face'))
+  assert.ok(!html.includes('data:font/woff2'))
+})
+
+test('M6 数学：公式里的危险命令不产生真实链接、图片或远程请求', () => {
+  const events: RawEvent[] = [
+    {
+      type: 'user/message', seq: 1, time: T0,
+      data: {
+        role: 'user', id: 'u1',
+        content: [{ type: 'text', text: '$\\href{javascript:alert(1)}{x}$ 与 $\\includegraphics{https://evil.example/x.png}$' }],
+        source: { kind: 'user' },
+      },
+    },
+    {
+      type: 'assistant/message', seq: 2, time: T0 + 10,
+      data: {
+        turn: 1, step: 1,
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: '$\\href{javascript:alert(1)}{x}$ 与 $\\includegraphics{https://evil.example/x.png}$' }],
+        },
+      },
+    },
+    { type: 'turn/end', seq: 3, time: T0 + 20, data: { turn: 1 } },
+  ]
+  const { html } = build('full', events)
+  assert.ok(html.includes('class="katex"'))
+  assert.equal(html.match(/<a\s/gi), null, '出现了真实链接')
+  assert.equal(html.match(/<img\b/gi), null, '出现了真实图片')
+  assert.equal(html.match(/href="javascript:/gi), null, '出现了 javascript: 链接')
+  assert.equal(html.match(/src="https?:/gi), null, '出现了远程图片')
+  assert.equal(html.match(/url\(\s*['"]?https?:/gi), null, 'CSS 里出现了远程 url()')
 })
 
 test('M6 零 DSH 变量引用：不出现 var(--dsw-', () => {

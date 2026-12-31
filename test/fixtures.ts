@@ -93,3 +93,33 @@ export function twoTurnEvents(): RawEvent[] {
     { type: 'turn/end', seq: 6, time: T0 + 50, data: { turn: 2 } },
   ]
 }
+
+/** 含数学公式的会话：行内、块级、math 围栏，以及不应被识别成公式的金额与代码。 */
+export function mathEvents(): RawEvent[] {
+  return [
+    {
+      type: 'user/message', seq: 1, time: T0,
+      data: {
+        role: 'user', id: 'u1',
+        content: [{ type: 'text', text: '推导一下 $E = mc^2$' }],
+        source: { kind: 'user' },
+      },
+    },
+    {
+      type: 'assistant/message', seq: 2, time: T0 + 10,
+      data: {
+        turn: 1, step: 1,
+        message: {
+          role: 'assistant',
+          content: [{
+            type: 'text',
+            text: '结论：\n\n$$\n\\int_0^1 x^2 dx = \\frac{1}{3}\n$$\n\n' +
+              '行内 $a_1 + a_2$，金额 $5 and $10，代码 `$x$`，定界 \\(\\sqrt{x}\\)。\n\n' +
+              '```math\n\\alpha + \\beta\n```',
+          }],
+        },
+      },
+    },
+    { type: 'turn/end', seq: 3, time: T0 + 20, data: { turn: 1 } },
+  ]
+}

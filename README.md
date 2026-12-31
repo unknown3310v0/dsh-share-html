@@ -24,7 +24,7 @@
 
 - 可以归档，也可以直接发出去，**双击就能打开**
 - 对方**不用装任何东西，不用联网**
-- 排版、深浅色、代码高亮，跟原会话一模一样
+- 排版、深浅色、代码高亮、LaTeX 公式，跟原会话一模一样
 - API Key、邮箱、内网 IP **默认自动打码**
 
 ---
@@ -129,6 +129,7 @@ dsh plugin --profile web add github:unknown3310v0/dsh-share-html
 
 - **单文件、真离线** —— 产物里零 `<script>`、零外链、零网络请求。发邮件、传网盘、放进任何地方都能打开。
 - **观感对齐 DSH** —— 不是自己画一套样式，而是把 DSH 主题包的设计令牌抽成字面值内联进去，浅色/深色跟随系统。
+- **LaTeX 公式** —— 模型输出里的数学公式在导出时预渲染成静态 KaTeX，含公式的会话按需内联 CSS 与 woff2 字体；产物仍然零脚本、零外链。
 - **按需裁剪** —— 三档粒度：只要问答、带上思考与工具调用、或连工具结果全文一起导出。
 - **默认脱敏** —— API Key、令牌、私钥、邮箱、内网 IP 自动打码，支持不可逆哈希。
 - **零依赖安装** —— 发布物是预构建 JS，装的时候不需要构建，也不需要批准安装脚本。
@@ -278,6 +279,9 @@ DSH 生态里做“把会话导出成 HTML”的至少有五家。**它们的共
 - **仅 Web**：`dsh.client.platform` 为 `web`，暂不支持其他端。
 - **locale 未接线**：`locale/*.json` 已备好，但界面文案目前是中文硬编码，非中文用户看到的是中文。
 - **体积**：「完整」档产物中约 90% 是工具结果原文（这本就是该档的定义）。几十轮带大量工具调用的会话可到数百 KB；只要结论请选「对话」档。
+- **数学资产体积**：包含公式的导出会额外内联约 360KB 的 KaTeX 样式与 woff2 字体（仅在真的出现公式时；无公式的产物不变）。
+- **公式渲染范围**：只处理 Markdown 区域（助手正文、思考、工具结果等）；用户消息按纯文本显示，不解析公式。行内公式需写在同一行，跨行请用 `$$` 块级公式。
+- **邮件里的公式**：如果邮件客户端剥离 `<style>` 或 `@font-face`，公式可能排版异常或同时露出 MathML 文本；离线浏览器打开是主场景。
 - **文件改动摘要受限于 Host 内存**：DSH 的 `workspace/changes` 事件只记录轮次号，改动明细缓存在 Host 进程内存里。重启 DSH 后再导出旧会话，这一块拿不到（此时不显示，而不是显示成「没有改动」）。
 
 ---
@@ -285,12 +289,12 @@ DSH 生态里做“把会话导出成 HTML”的至少有五家。**它们的共
 ## 开发
 
 ```bash
-npm install          # 只有一个 devDependency：esbuild
+npm install          # devDependencies：esbuild、katex（固定 0.18.7）
 npm run build        # 把 src/host 打包成 lib/kernel.js
-npm test             # 258 条测试
+npm test             # 275 条测试
 ```
 
-测试只需 Node 内置 `node:test`，但 `build` 需要 esbuild。
+测试框架用 Node 内置 `node:test`；`npm install` 后即可运行（Markdown 渲染依赖 katex）。`build` 另外需要 esbuild，KaTeX 在构建期内联进内核。
 
 <details>
 <summary>项目结构</summary>
@@ -302,6 +306,8 @@ src/host/          纯函数内核（唯一真源）
   policy.ts        三档预设 + 逐项开关
   redact.ts        脱敏（mask / mask-hash）
   md.ts            Markdown → HTML，先转义再生产标签
+  math.ts          KaTeX 预渲染（TeX → 静态 HTML / MathML）
+  math-assets.ts   KaTeX CSS 与 woff2 字体的按需内联
   highlight.ts     极简代码高亮
   html.ts          HTML 装配：零 script、零外链
   session.ts       接入 ctx.sessionQuery
@@ -310,7 +316,7 @@ lib/
   index.js         Host 半：注册 /api/share-html/* 路由
   kernel.js        构建产物（勿手改）
   client.js        浏览器半：header 按钮 + 弹窗 + 下载
-test/              258 条测试
+test/              275 条测试
 scripts/
   build.mjs        内核打包
   snapshot-tokens.mjs  从 DSH 主题包抽取设计令牌

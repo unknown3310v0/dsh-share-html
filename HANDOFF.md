@@ -40,13 +40,13 @@
 
 插件从原工作区迁出后**没有 `node_modules`**。实测：
 
-- `npm test` 仍能跑（只依赖 Node 内置 `node:test`）
-- `npm run build` **会失败** —— `scripts/build.mjs` 需要 `esbuild`
+- `npm test` 需要先装依赖（Markdown 渲染依赖 `katex`）
+- `npm run build` **会失败** —— `scripts/build.mjs` 需要 `esbuild` 与 `katex`
 
 原工作区的 esbuild 是借用外层 `frontend/node_modules` 的，搬走后解析不到：
 
 ```bash
-npm install       # 装 esbuild（唯一 devDependency）
+npm install       # 装 devDependencies：esbuild、katex
 ```
 
 ### 1.2 再跑检查

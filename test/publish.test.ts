@@ -57,6 +57,34 @@ test('发布：关闭类型剥离后 kernel 能真正产出 HTML', () => {
   assert.ok(result.name.endsWith('.html'))
 })
 
+test('发布：关闭类型剥离后 kernel 能渲染数学公式并自带 woff2 字体', () => {
+  const script = `
+    const { createHandlers } = await import(${JSON.stringify(kernel.replace(/\\/g, '/'))})
+    const events = [
+      { type: 'user/message', seq: 1, time: 1, data: { role: 'user', id: 'u', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } } },
+      { type: 'assistant/message', seq: 2, time: 2, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '公式 $E = mc^2$' }] } } }
+    ]
+    const ctx = { sessionQuery: { async readSession() { return { events } } } }
+    const h = createHandlers(ctx)
+    const r = await h['share-html/render']({ sessionId: 'session-abcdef1234', preset: 'full' })
+    const html = r.html
+    process.stdout.write(JSON.stringify({
+      err: Boolean(r.__error),
+      katex: (html.match(/class="katex"/g) || []).length,
+      fonts: (html.match(/data:font\\/woff2;base64,/g) || []).length,
+      scripts: (html.match(/<script/gi) || []).length,
+      externalFont: /url\\(fonts\\//.test(html)
+    }))
+  `
+  const { stdout } = runNode(['--no-experimental-strip-types', '--input-type=module', '-e', script])
+  const result = JSON.parse(stdout)
+  assert.equal(result.err, false)
+  assert.ok(result.katex > 0, 'kernel 没有渲染出 KaTeX 公式')
+  assert.equal(result.fonts, 20, 'kernel 没有内联全部 woff2 字体')
+  assert.equal(result.scripts, 0, '产物出现了 script')
+  assert.equal(result.externalFont, false, '产物仍引用外部字体路径')
+})
+
 test('发布：package.json 具备发布必需字段', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.private, undefined, 'private:true 会让 npm publish 失败')
